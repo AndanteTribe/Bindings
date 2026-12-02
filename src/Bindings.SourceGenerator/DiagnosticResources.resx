@@ -68,4 +68,10 @@
     <data name="Bndp005Message" xml:space="preserve">
         <value>ViewModel '{0}' directly uses UI component type '{1}'. Keep UI component access in the View.</value>
     </data>
+    <data name="Bndp006Title" xml:space="preserve">
+        <value>ViewModels must not reference Binder</value>
+    </data>
+    <data name="Bndp006Message" xml:space="preserve">
+        <value>ViewModel '{0}' directly references Bindings.Binder. Use IMvvmPublisher for publishing and manage the Binder outside the ViewModel.</value>
+    </data>
 </root>
