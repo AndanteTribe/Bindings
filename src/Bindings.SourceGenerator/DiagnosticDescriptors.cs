@@ -193,4 +193,17 @@ internal static class DiagnosticDescriptors
             isEnabledByDefault: true,
             helpLinkUri: Documentation.BaseUrl + "BNDP005.md",
             customTags: [PracticesCategory]);
+
+    /// <summary>
+    /// BNDP006: keeps concrete Binder dependencies out of ViewModels.
+    /// </summary>
+    public static readonly DiagnosticDescriptor Bndp006 = new(
+            id: "BNDP006",
+            title: new LocalizableResourceString("Bndp006Title", DiagnosticResources.ResourceManager, typeof(DiagnosticResources)),
+            messageFormat: new LocalizableResourceString("Bndp006Message", DiagnosticResources.ResourceManager, typeof(DiagnosticResources)),
+            category: PracticesCategory,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true,
+            helpLinkUri: Documentation.BaseUrl + "BNDP006.md",
+            customTags: [PracticesCategory]);
 }

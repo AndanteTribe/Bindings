@@ -18,3 +18,4 @@ BNDP002 | Bindings.Practices | Error | ViewMustNotConstructViewModel. [Documenta
 BNDP003 | Bindings.Practices | Error | ViewModelMustNotMerelyAggregateViewModels. [Documentation](../../docs/diagnostics/BNDP003.md)
 BNDP004 | Bindings.Practices | Error | DoNotWrapSchemaPropertyAssignments. [Documentation](../../docs/diagnostics/BNDP004.md)
 BNDP005 | Bindings.Practices | Error | ViewModelsMustNotUseUiComponents. [Documentation](../../docs/diagnostics/BNDP005.md)
+BNDP006 | Bindings.Practices | Error | ViewModelsMustNotReferenceBinder. [Documentation](../../docs/diagnostics/BNDP006.md)

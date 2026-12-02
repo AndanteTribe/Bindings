@@ -17,7 +17,7 @@ namespace Bindings;
 public sealed class BindingsPracticesAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(DiagnosticDescriptors.Bndp001, DiagnosticDescriptors.Bndp002, DiagnosticDescriptors.Bndp003, DiagnosticDescriptors.Bndp004, DiagnosticDescriptors.Bndp005);
+        ImmutableArray.Create(DiagnosticDescriptors.Bndp001, DiagnosticDescriptors.Bndp002, DiagnosticDescriptors.Bndp003, DiagnosticDescriptors.Bndp004, DiagnosticDescriptors.Bndp005, DiagnosticDescriptors.Bndp006);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -32,31 +32,39 @@ public sealed class BindingsPracticesAnalyzer : DiagnosticAnalyzer
             var publisherInterface = compilationContext.Compilation.GetTypeByMetadataName(TypeNames.PublisherAbstraction);
             var schemaAttribute = compilationContext.Compilation.GetTypeByMetadataName(TypeNames.SchemaAttribute);
             var uiBehaviour = compilationContext.Compilation.GetTypeByMetadataName("UnityEngine.EventSystems.UIBehaviour");
+            var binder = compilationContext.Compilation.GetTypeByMetadataName("Bindings.Binder");
 
             compilationContext.RegisterSyntaxNodeAction(syntaxContext =>
             {
-                if (uiBehaviour == null
+                if ((uiBehaviour == null && binder == null)
                     || syntaxContext.Node is not ExpressionSyntax expression
                     || expression.Parent is QualifiedNameSyntax or AliasQualifiedNameSyntax
-                    || (expression.Parent is MemberAccessExpressionSyntax memberAccess
-                        && syntaxContext.SemanticModel.GetSymbolInfo(memberAccess, syntaxContext.CancellationToken).Symbol is ITypeSymbol)
                     || FindViewModelOwner(syntaxContext.ContainingSymbol, viewModelInterface, viewModelAttribute, viewInterface) is not { } owner)
                 {
                     return;
                 }
 
-                var type = syntaxContext.SemanticModel.GetTypeInfo(expression, syntaxContext.CancellationToken).Type;
-                // Explicit type arguments are checked by their own syntax callbacks.
-                var uiType = expression is NameSyntax && expression.DescendantNodes().Any(static node => node is TypeArgumentListSyntax)
-                    ? type is INamedTypeSymbol named && named.IsOrInheritsFrom(uiBehaviour) ? named : null
-                    : type.FindReferencedTypeDerivingFrom(uiBehaviour);
-                if (uiType == null)
+                // In expressions such as nameof(Bindings.Binder), the qualified type is a member access.
+                if (expression.Parent is MemberAccessExpressionSyntax memberAccess
+                    && syntaxContext.SemanticModel.GetSymbolInfo(memberAccess, syntaxContext.CancellationToken).Symbol is ITypeSymbol qualifiedType
+                    && (expression != memberAccess.Name || !SymbolEqualityComparer.Default.Equals(qualifiedType, binder)))
                 {
                     return;
                 }
 
-                syntaxContext.ReportDiagnostic(Diagnostic.Create(
-                    DiagnosticDescriptors.Bndp005, expression.GetLocation(), owner.ToDisplayString(), uiType.ToDisplayString()));
+                var type = syntaxContext.SemanticModel.GetTypeInfo(expression, syntaxContext.CancellationToken).Type;
+                var hasExplicitTypeArguments = expression is NameSyntax && expression.DescendantNodes().Any(static node => node is TypeArgumentListSyntax);
+                if (FindReferencedType(type, uiBehaviour, hasExplicitTypeArguments) is { } uiType)
+                {
+                    syntaxContext.ReportDiagnostic(Diagnostic.Create(
+                        DiagnosticDescriptors.Bndp005, expression.GetLocation(), owner.ToDisplayString(), uiType.ToDisplayString()));
+                }
+
+                if (FindReferencedType(type, binder, hasExplicitTypeArguments) != null)
+                {
+                    syntaxContext.ReportDiagnostic(Diagnostic.Create(
+                        DiagnosticDescriptors.Bndp006, expression.GetLocation(), owner.ToDisplayString()));
+                }
             }, SyntaxKind.IdentifierName, SyntaxKind.GenericName, SyntaxKind.QualifiedName, SyntaxKind.AliasQualifiedName,
                 SyntaxKind.InvocationExpression, SyntaxKind.ImplicitObjectCreationExpression,
                 SyntaxKind.ElementAccessExpression, SyntaxKind.ElementBindingExpression);
@@ -140,6 +148,17 @@ public sealed class BindingsPracticesAnalyzer : DiagnosticAnalyzer
                 }
             }, OperationKind.ObjectCreation, OperationKind.TypeParameterObjectCreation);
         });
+    }
+
+    private static INamedTypeSymbol? FindReferencedType(ITypeSymbol? type, INamedTypeSymbol? baseType, bool hasExplicitTypeArguments)
+    {
+        // Explicit type arguments are checked by their own syntax callbacks.
+        if (hasExplicitTypeArguments)
+        {
+            return type is INamedTypeSymbol named && named.IsOrInheritsFrom(baseType) ? named : null;
+        }
+
+        return baseType == null ? null : type.FindReferencedTypeDerivingFrom(baseType);
     }
 
     private static INamedTypeSymbol? FindViewModelOwner(
