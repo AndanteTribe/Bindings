@@ -45,7 +45,10 @@ namespace Bindings.Internal
 
         public static ValueTask EnqueueAsync(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new ValueTask(Task.FromCanceled(cancellationToken));
+            }
             var source = BindingValueSource.Create();
             s_queue.Add(source);
             source.Registration = cancellationToken.UnsafeRegister(static s =>
