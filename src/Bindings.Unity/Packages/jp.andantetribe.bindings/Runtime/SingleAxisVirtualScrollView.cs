@@ -48,9 +48,13 @@ namespace Bindings
 
         void IView<SingleAxisVirtualScrollViewModel>.Initialize(SingleAxisVirtualScrollViewModel viewModel) => _viewModel = viewModel;
 
-        async ValueTask IView.BindAsync(CancellationToken cancellationToken)
+        ValueTask IView.BindAsync(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new ValueTask(Task.FromCanceled(cancellationToken));
+            }
+
             var viewModel = _viewModel;
             var publishers = viewModel._publishers;
             if (_scrollRect.vertical == _scrollRect.horizontal)
@@ -78,18 +82,28 @@ namespace Bindings
             var length = Mathf.Max(0, stepCount * pitch - _spacing);
             content.SetSizeWithCurrentAnchors(_axis, length);
 
-            if (_items.Length > count)
+            return BindCoreAsync(this, count, publishers, viewModel, cancellationToken);
+
+            static async ValueTask BindCoreAsync(
+                SingleAxisVirtualScrollView self,
+                int count,
+                ReadOnlyMemory<ScrollItemMvvmPublisher> publishers,
+                SingleAxisVirtualScrollViewModel viewModel,
+                CancellationToken cancellationToken)
             {
-                TrimItems(count);
+                if (self._items.Length > count)
+                {
+                    self.TrimItems(count);
+                }
+                else if (self._items.Length < count)
+                {
+                    await self.AddItemsAsync(count, cancellationToken);
+                }
+                self._boundPublishers = publishers;
+                self._scrollRect.onValueChanged.AddListener(self._onScrollValueChanged);
+                self.SetScrollPosition(viewModel.ScrollRatio);
+                self.OnScrollValueChanged(self._scrollRect.normalizedPosition);
             }
-            else if (_items.Length < count)
-            {
-                await AddItemsAsync(count, cancellationToken);
-            }
-            _boundPublishers = publishers;
-            _scrollRect.onValueChanged.AddListener(_onScrollValueChanged);
-            SetScrollPosition(viewModel.ScrollRatio);
-            OnScrollValueChanged(_scrollRect.normalizedPosition);
         }
 
         void IMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>.OnReceivedMessage(
