@@ -50,6 +50,11 @@ namespace Bindings
 
         ValueTask IView.BindAsync(CancellationToken cancellationToken)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new ValueTask(Task.FromCanceled(cancellationToken));
+            }
+
             var viewModel = _viewModel;
             var publishers = viewModel._publishers;
             if (_scrollRect.vertical == _scrollRect.horizontal)
@@ -66,11 +71,6 @@ namespace Bindings
             if (_laneCount > 1 && prefabSize[1 - (int)_axis] <= 0)
             {
                 throw new InvalidOperationException("The grid item prefab must have a positive size perpendicular to the scroll axis.");
-            }
-
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return new ValueTask(Task.FromCanceled(cancellationToken));
             }
 
             ResetBindings();

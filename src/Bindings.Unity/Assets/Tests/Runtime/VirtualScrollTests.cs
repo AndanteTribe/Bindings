@@ -141,6 +141,9 @@ namespace Bindings.Tests
             var lastItem = old._publishers.Span[19].Binder;
             Assert.That(lastItem, Is.Not.Null);
 
+            var prefabRect = (RectTransform)_prefab.transform;
+            var originalSize = prefabRect.sizeDelta;
+            prefabRect.sizeDelta = new Vector2(20, 40);
             var cancelled = ((IView)_view).BindAsync(new CancellationToken(true));
             Assert.That(cancelled.IsCanceled, Is.True);
             Assert.That(old._publishers.Span[19].Binder, Is.SameAs(lastItem));
@@ -150,8 +153,11 @@ namespace Bindings.Tests
             _scroll.onValueChanged.Invoke(_scroll.normalizedPosition);
             Assert.That(old.ScrollRatio, Is.Zero.Within(0.001));
             Assert.That(old._publishers.Span[0].Binder, Is.Not.Null);
+            Assert.That(old._publishers.Span[4].Binder, Is.Not.Null);
+            Assert.That(old._publishers.Span[5].Binder, Is.Null);
             Assert.That(old._publishers.Span[19].Binder, Is.Null);
 
+            prefabRect.sizeDelta = originalSize;
             SetModel(20);
             _model.ScrollRatio = 1;
             await ((IView)_view).BindAsync(cancellationToken);
@@ -160,9 +166,11 @@ namespace Bindings.Tests
             Assert.That(_model._publishers.Span[0].Binder, Is.Null);
         });
 
-        [Test]
-        public void AlreadyCancelledBindReturnsCancelledTaskBeforeInstantiation()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AlreadyCancelledBindReturnsCancelledTaskBeforeValidationOrInstantiation(bool horizontal)
         {
+            _scroll.horizontal = horizontal;
             var token = new CancellationToken(true);
             var pending = ((IView)_view).BindAsync(token);
             Assert.That(pending.IsCanceled, Is.True);
@@ -171,22 +179,20 @@ namespace Bindings.Tests
             Assert.That(_scroll.content.childCount, Is.Zero);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void InvalidConfigurationThrowsSynchronouslyBeforeCancellationOrInstantiation(bool cancelled)
+        [Test]
+        public void InvalidConfigurationThrowsSynchronouslyBeforeInstantiation()
         {
-            var token = new CancellationToken(cancelled);
             _scroll.horizontal = true;
-            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(default));
             _scroll.horizontal = false;
             _scroll.vertical = false;
-            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(default));
             _scroll.vertical = true;
             ((RectTransform)_prefab.transform).sizeDelta = new Vector2(20, 0);
-            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(default));
             ((RectTransform)_prefab.transform).sizeDelta = new Vector2(0, 20);
             TestObjects.SetField(_view, "_laneCount", 2);
-            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(default));
             Assert.That(_scroll.content.childCount, Is.Zero);
         }
 
