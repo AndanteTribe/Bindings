@@ -162,10 +162,29 @@ namespace Bindings.Tests
         }
 
         [Test]
-        public void SchedulerRejectsAlreadyCancelledTokens()
+        public void SchedulerReturnsCancelledTaskForAlreadyCancelledToken()
         {
-            _ = Assert.Throws<OperationCanceledException>(() => BindingScheduler.EnqueueAsync(new CancellationToken(true)));
+            var token = new CancellationToken(true);
+            var pending = BindingScheduler.EnqueueAsync(token);
+            Assert.That(pending.IsCanceled, Is.True);
+            var exception = Assert.Catch<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
+            Assert.That(exception.CancellationToken, Is.EqualTo(token));
         }
+
+        [UnityTest]
+        public IEnumerator CancellingOneQueuedBindingDoesNotCancelOtherRequests() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            using var cancellation = new CancellationTokenSource();
+            var cancelled = BindingScheduler.EnqueueAsync(cancellation.Token).AsTask();
+            var remaining = BindingScheduler.EnqueueAsync(cancellationToken).AsTask();
+
+            cancellation.Cancel();
+            Assert.That(cancelled.IsCanceled, Is.True);
+            Assert.That(remaining.IsCompleted, Is.False);
+            Canvas.ForceUpdateCanvases();
+            await remaining;
+            Assert.That(cancelled.IsCanceled, Is.True);
+        });
 
         private sealed class AsyncView : IView<TestViewModel>, IAsyncMvvmSubscriber<int>
         {
