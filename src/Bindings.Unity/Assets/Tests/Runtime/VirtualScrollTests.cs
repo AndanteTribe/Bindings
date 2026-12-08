@@ -133,28 +133,62 @@ namespace Bindings.Tests
         });
 
         [UnityTest]
-        public IEnumerator InvalidConfigurationAndCancellationFailBeforeInstantiation() => new ToCoroutineEnumerator(async cancellationToken =>
+        public IEnumerator CancelledRebindPreservesVisibleItemsAndCanBeRetried() => new ToCoroutineEnumerator(async cancellationToken =>
         {
-            var cancelled = ((IView)_view).BindAsync(new CancellationToken(true)).AsTask();
-            _ = Assert.Throws<OperationCanceledException>(() => cancelled.GetAwaiter().GetResult());
+            await ((IView)_view).BindAsync(cancellationToken);
+            ScrollTo(1);
+            var old = _model;
+            var lastItem = old._publishers.Span[19].Binder;
+            Assert.That(lastItem, Is.Not.Null);
+
+            var cancelled = ((IView)_view).BindAsync(new CancellationToken(true));
+            Assert.That(cancelled.IsCanceled, Is.True);
+            Assert.That(old._publishers.Span[19].Binder, Is.SameAs(lastItem));
+            Assert.That(_scroll.verticalNormalizedPosition, Is.Zero.Within(0.001));
+
+            _scroll.verticalNormalizedPosition = 1;
+            _scroll.onValueChanged.Invoke(_scroll.normalizedPosition);
+            Assert.That(old.ScrollRatio, Is.Zero.Within(0.001));
+            Assert.That(old._publishers.Span[0].Binder, Is.Not.Null);
+            Assert.That(old._publishers.Span[19].Binder, Is.Null);
+
+            SetModel(20);
+            _model.ScrollRatio = 1;
+            await ((IView)_view).BindAsync(cancellationToken);
+            Assert.That(old._publishers.ToArray().All(p => p.Binder is null), Is.True);
+            Assert.That(_model._publishers.Span[19].Binder, Is.SameAs(lastItem));
+            Assert.That(_model._publishers.Span[0].Binder, Is.Null);
+        });
+
+        [Test]
+        public void AlreadyCancelledBindReturnsCancelledTaskBeforeInstantiation()
+        {
+            var token = new CancellationToken(true);
+            var pending = ((IView)_view).BindAsync(token);
+            Assert.That(pending.IsCanceled, Is.True);
+            var exception = Assert.Catch<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
+            Assert.That(exception.CancellationToken, Is.EqualTo(token));
+            Assert.That(_scroll.content.childCount, Is.Zero);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void InvalidConfigurationThrowsSynchronouslyBeforeCancellationOrInstantiation(bool cancelled)
+        {
+            var token = new CancellationToken(cancelled);
             _scroll.horizontal = true;
-            var bothAxes = ((IView)_view).BindAsync(default).AsTask();
-            _ = Assert.Throws<InvalidOperationException>(() => bothAxes.GetAwaiter().GetResult());
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
             _scroll.horizontal = false;
             _scroll.vertical = false;
-            var noAxis = ((IView)_view).BindAsync(default).AsTask();
-            _ = Assert.Throws<InvalidOperationException>(() => noAxis.GetAwaiter().GetResult());
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
             _scroll.vertical = true;
             ((RectTransform)_prefab.transform).sizeDelta = new Vector2(20, 0);
-            var zeroHeight = ((IView)_view).BindAsync(default).AsTask();
-            _ = Assert.Throws<InvalidOperationException>(() => zeroHeight.GetAwaiter().GetResult());
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
             ((RectTransform)_prefab.transform).sizeDelta = new Vector2(0, 20);
             TestObjects.SetField(_view, "_laneCount", 2);
-            var zeroWidth = ((IView)_view).BindAsync(default).AsTask();
-            _ = Assert.Throws<InvalidOperationException>(() => zeroWidth.GetAwaiter().GetResult());
+            _ = Assert.Throws<InvalidOperationException>(() => ((IView)_view).BindAsync(token));
             Assert.That(_scroll.content.childCount, Is.Zero);
-            await Awaitable.NextFrameAsync(cancellationToken);
-        });
+        }
 
         private void SetModel(int count)
         {
