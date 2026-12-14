@@ -74,8 +74,14 @@ namespace Bindings
 
     public interface IMvvmPublisher
     {
-        void PublishRebindMessage<T>() where T : IViewModel;
-        void Publish<T>(T message);
+        System.Threading.Tasks.ValueTask PublishRebindMessageAsync<T>(System.Threading.CancellationToken cancellationToken = default) where T : IViewModel;
+        System.Threading.Tasks.ValueTask PublishAsync<T>(T message, System.Threading.CancellationToken cancellationToken = default);
+    }
+
+    public static class ValueTaskAwaiterExtensions
+    {
+        public static void CompleteSynchronously(ValueTaskAwaiter awaiter) { }
+        public static void UnsafeOnFaulted(ValueTaskAwaiter awaiter, Action<Exception> callback) { }
     }
 
     public interface IMvvmSubscriber<in T>
@@ -100,6 +106,11 @@ namespace Bindings
     internal const string RuntimeStubs = @"
 namespace UnityEngine
 {
+    public static class Debug
+    {
+        public static bool isDebugBuild => true;
+        public static void LogException(System.Exception exception) { }
+    }
     public sealed class SerializeField : System.Attribute { }
     public sealed class SerializeReference : System.Attribute { }
     public sealed class NonSerialized : System.Attribute { }
@@ -195,6 +206,38 @@ namespace UnityEngine.Events
         Assert.Equal(Accessibility.Private, constructor.DeclaredAccessibility);
         var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         Assert.Equal("CS0122", error.Id);
+    }
+
+    [Theory]
+    [InlineData("partial class")]
+    [InlineData("partial struct")]
+    [InlineData("readonly partial struct")]
+    public void PublishHelpersConsumeEachOperationAndShareANamedFaultCallback(string declaration)
+    {
+        var (source, _) = RunGenerator($$"""
+            namespace Example
+            {
+                [Bindings.ViewModel] public {{declaration}} CounterViewModel
+                {
+                    public void Send() => Publish<object>("hello");
+                    public void Refresh() => PublishRebindMessage();
+                }
+            }
+            """, out _, out var compilation);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        Assert.Contains("s_logPublishException = LogPublishException;", source);
+        Assert.Contains("_publisher.PublishRebindMessageAsync<global::Example.CounterViewModel>().GetAwaiter()", source);
+        Assert.Contains("_publisher.PublishAsync<T>(message).GetAwaiter()", source);
+        Assert.Contains("global::UnityEngine.Debug.LogException(exception);", source);
+        var methods = CSharpSyntaxTree.ParseText(source!).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>();
+        foreach (var name in new[] { "PublishRebindMessage", "Publish" })
+        {
+            var helper = Assert.Single(methods, method => method.Identifier.ValueText == name);
+            var branch = Assert.Single(helper.DescendantNodes().OfType<IfStatementSyntax>());
+            Assert.Equal("awaiter.IsCompleted", branch.Condition.ToString());
+            Assert.Contains("global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);", branch.Statement.ToString());
+            Assert.Contains("global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);", branch.Else!.Statement.ToString());
+        }
     }
 
     private static bool IsGeneratedViewModelSource(SyntaxTree tree) =>

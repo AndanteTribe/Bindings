@@ -39,7 +39,7 @@ public sealed partial class CounterView
 // In the external bootstrap, not in the View:
 var viewModel = new CounterViewModel(binder);
 binder.Initialize(viewModel);
-binder.Run();
+await binder.RunAsync();
 ```
 
 所有者と注入方法の選択には設計判断が必要なため、自動Code Fixはありません。

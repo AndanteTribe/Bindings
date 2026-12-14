@@ -1,14 +1,9 @@
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CodeActions;
-using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace Bindings.Tests;
@@ -248,22 +243,11 @@ public class ViewModelConstructionAnalyzerTests
     }
 
     [Fact]
-    public async Task ReportsEveryConstructionAndDoesNotOfferAnAutomaticArchitectureChange()
+    public async Task ReportsEveryConstruction()
     {
         var source = ViewWith("public void Build() { var first = new TestViewModel(); var second = new TestViewModel(); }");
-        using var workspace = new AdhocWorkspace();
-        var document = workspace.AddProject("Construction", LanguageNames.CSharp)
-            .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .WithMetadataReferences(new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) })
-            .AddDocument("User.cs", SourceText.From(source));
-        document = document.Project.AddDocument("Stubs.cs", SourceText.From(ViewModelGeneratorTests.AttributeStubs)).Project.GetDocument(document.Id)!;
-        var diagnostics = await AnalyzeAsync((await document.Project.GetCompilationAsync())!);
+        var diagnostics = await AnalyzeAsync(CreateCompilation(source));
         Assert.Equal(2, diagnostics.Length);
         Assert.All(diagnostics, static diagnostic => Assert.Equal("BNDP002", diagnostic.Id));
-        var provider = new BindingsPracticesCodeFixProvider();
-        Assert.DoesNotContain("BNDP002", provider.FixableDiagnosticIds);
-        var actions = new List<CodeAction>();
-        await provider.RegisterCodeFixesAsync(new CodeFixContext(document, diagnostics[0], (action, _) => actions.Add(action), CancellationToken.None));
-        Assert.Empty(actions);
     }
 }

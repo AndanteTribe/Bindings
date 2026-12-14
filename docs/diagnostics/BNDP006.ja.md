@@ -24,13 +24,13 @@ ViewModel が具象コンポーネント `Bindings.Binder` に依存していま
 public partial class CounterViewModel
 {
     [Required] private readonly Binder _binder;
-    public void Refresh() => _binder.Run();
+    public System.Threading.Tasks.ValueTask RefreshAsync() => _binder.RunAsync();
 }
 ```
 
 ## 修正例
 
-自分自身の再バインドには、生成された `PublishRebindMessage()` を使用します。独自メッセージの発行には、生成された `_publisher.Publish(message)` を使用します。`Binder.Initialize()` と `Binder.Run()` はバインドを設定する側で呼び出してください。
+自分自身の再バインドには、生成された `PublishRebindMessage()` を使用します。独自メッセージの発行には、生成された `Publish(message)` を使用します。`Binder.Initialize()` と `Binder.RunAsync()` はバインドを設定する側で呼び出してください。
 
 ```csharp
 [ViewModel]

@@ -42,7 +42,7 @@ namespace Bindings.Sample
     //         set
     //         {
     //             _count = value;
-    //             _publisher.PublishRebindMessage<CountViewModel>();
+    //             PublishRebindMessage();
     //         }
     //     }
     //

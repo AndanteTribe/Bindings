@@ -653,7 +653,7 @@ public sealed class ViewModelGenerator : IIncrementalGenerator
     ///   - _publisher field
     ///   - One public property per [Schema] field (in declaration order)
     ///   - Constructor ([Required] fields in declaration order, then publisher)
-    ///   - NotifyCompletedBind / OnPostBind / PublishRebindMessage helpers
+    ///   - NotifyCompletedBind / OnPostBind and message publishing helpers
     /// </summary>
     private static SourceText CreateViewModelSource(GenerationContext context)
     {
