@@ -225,7 +225,7 @@ namespace Bindings.Tests
         }
 
         [UnityTest]
-        public IEnumerator RunDoesNotCancelMessagesButCallerAndDestructionDo() => new ToCoroutineEnumerator(async cancellationToken =>
+        public IEnumerator RunAsyncDoesNotCancelMessagesButCallerAndDestructionDo() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             var tokens = new List<CancellationToken>();
             var publisher = CreatePublisher(new AsyncSubscriber(token =>
@@ -234,10 +234,10 @@ namespace Bindings.Tests
                 return new ValueTask(Task.Delay(Timeout.Infinite, token));
             }));
             using var caller = new CancellationTokenSource();
-            _binder.Run();
+            await _binder.RunAsync();
             var first = publisher.PublishAsync(1, caller.Token);
             var second = publisher.PublishAsync(2, cancellationToken);
-            _binder.Run();
+            await _binder.RunAsync();
             Assert.That(tokens[0].IsCancellationRequested, Is.False);
             caller.Cancel();
             Assert.That(tokens[0].IsCancellationRequested, Is.True);

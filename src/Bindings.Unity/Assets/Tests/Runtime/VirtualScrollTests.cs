@@ -75,7 +75,25 @@ namespace Bindings.Tests
                 ScrollRatio = 1
             };
 
-            const string message = "Deferred scroll failure";
+            AssertDeferredFailureLogged(pending, "Deferred scroll failure", nameof(SingleAxisVirtualScrollViewModel));
+        }
+
+        [UnityTest]
+        public IEnumerator ScrollEventLogsDeferredItemFailureWithHandlerInStackTrace() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await ((IView)_view).BindAsync(cancellationToken);
+            var pending = new TaskCompletionSource<bool>();
+            var item = _model._publishers.Span[0].Binder!;
+            TestObjects.SetField(item, "_views", new IView[] { new BindingView(_ => new ValueTask(pending.Task)) });
+
+            _scroll.verticalNormalizedPosition = 0;
+            _scroll.onValueChanged.Invoke(_scroll.normalizedPosition);
+
+            AssertDeferredFailureLogged(pending, "Deferred scroll item failure", "OnScrollValueChanged");
+        });
+
+        private static void AssertDeferredFailureLogged(TaskCompletionSource<bool> pending, string message, string expectedFrame)
+        {
             var trace = string.Empty;
             Application.logMessageReceived += CaptureTrace;
             try
@@ -87,7 +105,7 @@ namespace Bindings.Tests
             {
                 Application.logMessageReceived -= CaptureTrace;
             }
-            StringAssert.Contains(nameof(SingleAxisVirtualScrollViewModel), trace);
+            StringAssert.Contains(expectedFrame, trace);
 
             void CaptureTrace(string condition, string stackTrace, LogType type)
             {
@@ -99,6 +117,61 @@ namespace Bindings.Tests
         }
 
         [UnityTest]
+        public IEnumerator OuterRunAsyncAwaitsVisibleItemsAndPropagatesTheirFailures() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            SetModel(2);
+            var binder = _root.AddComponent<Binder>();
+            TestObjects.SetField(binder, "_views", new IView[] { _view });
+            await binder.RunAsync(cancellationToken);
+
+            var first = _model._publishers.Span[0].Binder!;
+            var second = _model._publishers.Span[1].Binder!;
+            var lastView = new RecordingView();
+            TestObjects.SetField(first, "_views", new IView[] { new BindingView(FailItemAsync) });
+            TestObjects.SetField(second, "_views", new IView[] { lastView });
+
+            var pending = BindFromCallerAsync(binder, cancellationToken);
+            Assert.That(lastView.BindCount, Is.EqualTo(1));
+            Assert.That(pending.IsCompleted, Is.False);
+            try
+            {
+                await pending;
+                Assert.Fail("Expected the item binding failure.");
+            }
+            catch (InvalidOperationException error)
+            {
+                StringAssert.Contains(nameof(FailItemAsync), error.StackTrace);
+                StringAssert.Contains(nameof(BindFromCallerAsync), error.StackTrace);
+            }
+
+            static async ValueTask BindFromCallerAsync(Binder binder, CancellationToken token)
+                => await binder.RunAsync(token);
+
+            static async ValueTask FailItemAsync(CancellationToken token)
+            {
+                await Awaitable.NextFrameAsync(token);
+                throw new InvalidOperationException("item");
+            }
+        });
+
+        [UnityTest]
+        public IEnumerator ScrollMessageAwaitsNewlyVisibleItems() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var binder = _root.AddComponent<Binder>();
+            TestObjects.SetField(binder, "_views", new IView[] { _view });
+            await binder.RunAsync(cancellationToken);
+            var completion = new TaskCompletionSource<bool>();
+            var item = _model._publishers.Span[0].Binder!;
+            TestObjects.SetField(item, "_views", new IView[] { new BindingView(_ => new ValueTask(completion.Task)) });
+
+            var pending = ((IMvvmPublisher)binder).PublishAsync(new SingleAxisVirtualScrollViewModel.ScrollToRatioMessage(1), cancellationToken);
+            Assert.That(_model._publishers.Span[0].Binder, Is.Null);
+            Assert.That(pending.IsCompleted, Is.False);
+            completion.SetResult(true);
+            await pending;
+        });
+
+        [UnityTest]
         public IEnumerator VerticalListReusesItemsAndDetachesOffscreenPublishers() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             await ((IView)_view).BindAsync(cancellationToken);
@@ -106,14 +179,14 @@ namespace Bindings.Tests
             Assert.That(_scroll.content.childCount, Is.EqualTo(6));
             var original = _scroll.content.GetComponentsInChildren<Binder>(true);
             Assert.That(_model._publishers.Span[0].Binder, Is.Not.Null);
-            ScrollTo(1);
+            await ScrollToAsync(1);
             Assert.That(_model.ScrollRatio, Is.EqualTo(1).Within(0.001));
             Assert.That(_model._publishers.Span[0].Binder, Is.Null);
             Assert.That(_model._publishers.Span[19].Binder, Is.Not.Null);
             CollectionAssert.AreEquivalent(original, _scroll.content.GetComponentsInChildren<Binder>(true));
-            ScrollTo(1);
-            ScrollTo(0.5f);
-            ScrollTo(0);
+            await ScrollToAsync(1);
+            await ScrollToAsync(0.5f);
+            await ScrollToAsync(0);
             Assert.That(_model._publishers.Span[0].Binder, Is.Not.Null);
             Assert.That(_model._publishers.Span[19].Binder, Is.Null);
         });
@@ -132,7 +205,7 @@ namespace Bindings.Tests
             Assert.That(_scroll.content.rect.width, Is.EqualTo(240));
             Assert.That(_model._publishers.Span[30].Binder, Is.Not.Null);
             Assert.That(_model._publishers.Span[0].Binder, Is.Null);
-            ScrollTo(0);
+            await ScrollToAsync(0);
             var first = _model._publishers.Span[0].Binder!;
             var second = _model._publishers.Span[1].Binder!;
             Assert.That(first.transform.localPosition.y - second.transform.localPosition.y, Is.EqualTo(24).Within(0.001));
@@ -150,7 +223,7 @@ namespace Bindings.Tests
             await ((IView)_view).BindAsync(cancellationToken);
             Assert.That(old._publishers.Span[0].Binder, Is.Null);
             Assert.That(_scroll.content.childCount, Is.EqualTo(6));
-            ScrollTo(1);
+            await ScrollToAsync(1);
             old = _model;
             SetModel(2);
             await ((IView)_view).BindAsync(cancellationToken);
@@ -164,14 +237,14 @@ namespace Bindings.Tests
             Assert.That(old._publishers.Span[0].Binder, Is.Null);
             Assert.That(_scroll.content.childCount, Is.Zero);
             Assert.That(_scroll.content.rect.height, Is.Zero);
-            Assert.DoesNotThrow(() => ScrollTo(1));
+            await ScrollToAsync(1);
         });
 
         [UnityTest]
         public IEnumerator CancelledRebindPreservesVisibleItemsAndCanBeRetried() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             await ((IView)_view).BindAsync(cancellationToken);
-            ScrollTo(1);
+            await ScrollToAsync(1);
             var old = _model;
             var lastItem = old._publishers.Span[19].Binder;
             Assert.That(lastItem, Is.Not.Null);
@@ -242,11 +315,9 @@ namespace Bindings.Tests
             ((IView<SingleAxisVirtualScrollViewModel>)_view).Initialize(_model);
         }
 
-        private void ScrollTo(float ratio)
-        {
-            ((IMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>)_view)
-                .OnReceivedMessage(new SingleAxisVirtualScrollViewModel.ScrollToRatioMessage(ratio));
-        }
+        private ValueTask ScrollToAsync(float ratio)
+            => ((IAsyncMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>)_view)
+                .OnReceivedMessageAsync(new SingleAxisVirtualScrollViewModel.ScrollToRatioMessage(ratio), default);
 
         private static RectTransform Rect(string name, Transform parent, Vector2 size)
         {

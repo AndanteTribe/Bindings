@@ -38,7 +38,6 @@ namespace Bindings
                 }
                 _binder = value;
                 _binder.Initialize(_viewModels);
-                _binder.Run();
             }
         }
 

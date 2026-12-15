@@ -210,19 +210,20 @@ namespace MyApp
 
 1. Add a `Binder` component to a GameObject in your scene.
 2. In the Inspector, assign the generated `CounterView` instance to the **Views** list.
-3. Call `binder.Initialize(viewModel)` to associate the ViewModel, then call `binder.Run()` (or enable **Run On Start**) to bind the UI.
+3. Call `binder.Initialize(viewModel)` to associate the ViewModel, then use `await binder.RunAsync()` (or enable **Run On Start**) to bind the UI. The optional cancellation token applies only to this call, not to later refreshes.
 
 ```csharp
 public class GameEntry : MonoBehaviour
 {
     [SerializeField] private Binder _binder;
 
-    private void Start()
+    private async void Start()
     {
         var model = new CounterModel();
         var publisher = _binder; // Binder implements IMvvmPublisher
         var viewModel = new CounterViewModel(model, publisher);
         _binder.Initialize(viewModel);
+        await _binder.RunAsync();
     }
 }
 ```
@@ -475,16 +476,15 @@ Create items in display order and pass them to `SingleAxisVirtualScrollViewModel
 ```csharp
 // models is a CounterModel[] in display order; binder is the outer Binder.
 var publishers = new ScrollItemMvvmPublisher[models.Length];
-for (var i = 0; i < models.Length; i++)
+for (var i = 0; i < publishers.Length; i++)
 {
-    var publisher = ScrollItemMvvmPublisher.Create(out var container);
-    container.Register(new CounterViewModel(models[i], publisher));
-    publishers[i] = publisher;
+    publishers[i] = ScrollItemMvvmPublisher.Create(out var container);
+    container.Register(new CounterViewModel(models[i], publishers[i]));
 }
 
 var scrollViewModel = new SingleAxisVirtualScrollViewModel(publishers, binder);
 binder.Initialize(scrollViewModel);
-binder.Run();
+_ = binder.RunAsync();
 ```
 
 Call `Register` on that item's `container` multiple times when an item has multiple ViewModels. You do not need to register item ViewModels with the outer Binder; they are assigned to item Binders automatically when displayed.
@@ -505,7 +505,7 @@ When an item leaves the visible area, its Binder can be reused for another item,
 
 ## VContainer Support (1.19.0 or later)
 
-When using [VContainer](https://github.com/hadashiA/VContainer), use `RegisterBinder` to register a Binder and its ViewModels together. `Initialize` is called automatically; call `Binder.Run()` yourself or enable **Run On Start**.
+When using [VContainer](https://github.com/hadashiA/VContainer), use `RegisterBinder` to register a Binder and its ViewModels together. `Initialize` is called automatically; use `await binder.RunAsync()` or enable **Run On Start**.
 
 `WithViewModel<T>()` also supports [generated-code optimization](#generated-code-optimization-with-withviewmodel).
 

@@ -35,6 +35,15 @@ namespace Bindings.Tests
     {
     }
 
+    internal sealed class BindingView : IView<TestViewModel>
+    {
+        private readonly Func<CancellationToken, ValueTask> _bind;
+
+        public BindingView(Func<CancellationToken, ValueTask> bind) => _bind = bind;
+        public void Initialize(TestViewModel viewModel) { }
+        public ValueTask BindAsync(CancellationToken cancellationToken) => _bind(cancellationToken);
+    }
+
     [Serializable]
     internal sealed class RecordingView : IView<TestViewModel>, IMvvmSubscriber<int>
     {

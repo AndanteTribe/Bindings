@@ -18,7 +18,7 @@ namespace Bindings
     /// </summary>
     /// <remarks>
     /// Register <see cref="IView"/> instances in the Inspector, call <see cref="Initialize(IViewModel)"/> for each
-    /// ViewModel, and then call <see cref="Run"/>. This component also implements <see cref="IMvvmPublisher"/> to
+    /// ViewModel, and then call <see cref="RunAsync"/>. This component also implements <see cref="IMvvmPublisher"/> to
     /// route rebind requests and messages to its registered views.
     /// </remarks>
 #if ENABLE_VCONTAINER
@@ -35,11 +35,24 @@ namespace Bindings
         private readonly List<IView> _nextChangedViews = new();
         private CancellationTokenSource? _cancellationTokenSource;
 
-        private void Start()
+        private async void Start()
         {
-            if (_runOnStart)
+            if (!_runOnStart)
             {
-                Run();
+                return;
+            }
+
+            try
+            {
+                await RunAsync();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (Debug.isDebugBuild)
+                {
+                    Debug.LogException(ex);
+                }
             }
         }
 
@@ -85,25 +98,84 @@ namespace Bindings
         }
 
         /// <summary>
-        /// Requests cancellation of pending or active binding operations, then invokes <see cref="IView.BindAsync"/>
-        /// on every registered view with a new cancellation token.
+        /// Requests cancellation of the previous run, then starts bindings in registration order before awaiting them.
         /// </summary>
-        /// <remarks>
-        /// This method returns after invoking each view; it does not wait for binding operations to complete.
-        /// </remarks>
-        public void Run()
+        /// <param name="cancellationToken">
+        /// Applies only to this call. An already cancelled token leaves the current run intact.
+        /// </param>
+        /// <returns>Completes after all started bindings finish. Await to observe failures or cancellation.</returns>
+        /// <exception cref="MissingReferenceException">
+        /// The binder was destroyed before its destruction token was first accessed.
+        /// </exception>
+        public ValueTask RunAsync(CancellationToken cancellationToken = default)
         {
-            if (_cancellationTokenSource is not null)
+            if (cancellationToken.IsCancellationRequested)
             {
-                _cancellationTokenSource.Cancel();
-                _cancellationTokenSource.Dispose();
+                return new ValueTask(Task.FromCanceled(cancellationToken));
             }
 
-            _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
-
-            foreach (var view in _views.AsSpan())
+            var lifetimeToken = destroyCancellationToken;
+            var views = _views;
+            var tasks = ArrayPool<ValueTask>.Shared.Rent(views.Length);
+            var count = 0;
+            CancellationTokenSource? source = null;
+            Exception? priorError = null;
+            try
             {
-                view.BindAsync(_cancellationTokenSource.Token).Forget();
+                var previous = _cancellationTokenSource;
+                _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+
+                // A cancellation callback can re-enter RunAsync and dispose this run's source.
+                var currentToken = _cancellationTokenSource.Token;
+                using (previous)
+                {
+                    previous?.Cancel();
+                }
+
+                cancellationToken = cancellationToken.CanBeCanceled && cancellationToken != lifetimeToken
+                    ? (source = CancellationTokenSource.CreateLinkedTokenSource(currentToken, cancellationToken)).Token
+                    : currentToken;
+
+                for (; count < views.Length; count++)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        priorError = new OperationCanceledException(cancellationToken);
+                        break;
+                    }
+                    tasks[count] = views[count].BindAsync(cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                priorError = ex;
+            }
+
+            var pending = tasks.AsMemory(0, count).AwaitAllAsync(priorError);
+            if (pending.IsCompleted)
+            {
+                Release(tasks, count, source);
+                return pending;
+            }
+            return RunCoreAsync(pending, tasks, count, source);
+
+            static async ValueTask RunCoreAsync(ValueTask pending, ValueTask[] tasks, int count, CancellationTokenSource? source)
+            {
+                try
+                {
+                    await pending;
+                }
+                finally
+                {
+                    Release(tasks, count, source);
+                }
+            }
+
+            static void Release(ValueTask[] tasks, int count, CancellationTokenSource? source)
+            {
+                Array.Clear(tasks, 0, count);
+                ArrayPool<ValueTask>.Shared.Return(tasks);
+                source?.Dispose();
             }
         }
 
@@ -127,11 +199,6 @@ namespace Bindings
             {
                 if (view is IView<T>)
                 {
-                    if (_cancellationTokenSource.IsCancellationRequested)
-                    {
-                        _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
-                    }
-
                     _nextChangedViews.Add(view);
                     RunAsync(view, _nextChangedViews, _cancellationTokenSource.Token).Forget();
                     return;
@@ -191,12 +258,12 @@ namespace Bindings
                 }
                 try
                 {
-                    // TODO: Avoid using "ValueTaskExtensions" (required to rename)
-                    await ValueTaskExtensions.AwaitAllAsync(tasks.AsMemory(0, count), priorError);
+                    await tasks.AsMemory(0, count).AwaitAllAsync(priorError);
                 }
                 finally
                 {
-                    ArrayPool<ValueTask>.Shared.Return(tasks, clearArray: true);
+                    Array.Clear(tasks, 0, count);
+                    ArrayPool<ValueTask>.Shared.Return(tasks);
                     source?.Dispose();
                 }
             }

@@ -210,19 +210,20 @@ namespace MyApp
 
 1. シーン内の GameObject に `Binder` コンポーネントを追加します。
 2. Inspector で、生成された `CounterView` インスタンスを **Views** リストに割り当てます。
-3. `binder.Initialize(viewModel)` で ViewModel を関連付け、`binder.Run()` を呼び出す（または **Run On Start** を有効にする）と UI がバインドされます。
+3. `binder.Initialize(viewModel)` で ViewModel を関連付け、`await binder.RunAsync()` を実行する（または **Run On Start** を有効にする）と UI がバインドされます。引数に渡したキャンセルトークンは今回のバインドにのみ適用され、以降の再バインドには影響しません。
 
 ```csharp
 public class GameEntry : MonoBehaviour
 {
     [SerializeField] private Binder _binder;
 
-    private void Start()
+    private async void Start()
     {
         var model = new CounterModel();
         var publisher = _binder; // Binder は IMvvmPublisher を実装しています
         var viewModel = new CounterViewModel(model, publisher);
         _binder.Initialize(viewModel);
+        await _binder.RunAsync();
     }
 }
 ```
@@ -475,16 +476,15 @@ VContainer による登録にも対応しています。詳しくは [VContainer
 ```csharp
 // models is a CounterModel[] in display order; binder is the outer Binder.
 var publishers = new ScrollItemMvvmPublisher[models.Length];
-for (var i = 0; i < models.Length; i++)
+for (var i = 0; i < publishers.Length; i++)
 {
-    var publisher = ScrollItemMvvmPublisher.Create(out var container);
-    container.Register(new CounterViewModel(models[i], publisher));
-    publishers[i] = publisher;
+    publishers[i] = ScrollItemMvvmPublisher.Create(out var container);
+    container.Register(new CounterViewModel(models[i], publishers[i]));
 }
 
 var scrollViewModel = new SingleAxisVirtualScrollViewModel(publishers, binder);
 binder.Initialize(scrollViewModel);
-binder.Run();
+_ = binder.RunAsync();
 ```
 
 1項目に複数の ViewModel を持たせる場合は、その項目の `container` に対して `Register` を複数回呼び出します。項目 ViewModel を外側の Binder に登録する必要はありません。表示時に項目 Binder へ自動的に割り当てられます。
@@ -505,7 +505,7 @@ scrollViewModel.ScrollRatio = 0.5f; // Scroll to the middle.
 
 ## VContainerサポート（1.19.0以降）
 
-[VContainer](https://github.com/hadashiA/VContainer) を使用する場合は、`RegisterBinder` で Binder と ViewModel をまとめて登録できます。`Initialize` は自動呼び出しされますが、`Binder.Run()` は利用側で呼ぶか、**Run On Start** を有効にしてください。
+[VContainer](https://github.com/hadashiA/VContainer) を使用する場合は、`RegisterBinder` で Binder と ViewModel をまとめて登録できます。`Initialize` は自動呼び出しされるので、利用側で `await binder.RunAsync()` を実行するか、**Run On Start** を有効にしてください。
 
 `WithViewModel<T>()` は[生成コードによる最適化](#withviewmodel-の生成コードによる最適化)にも対応しています。
 

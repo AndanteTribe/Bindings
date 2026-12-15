@@ -11,7 +11,7 @@ namespace Bindings.Internal
 {
     internal static class ValueTaskExtensions
     {
-        public static async ValueTask AwaitAllAsync(ReadOnlyMemory<ValueTask> tasks, Exception? priorError)
+        public static async ValueTask AwaitAllAsync(this Memory<ValueTask> tasks, Exception? priorError)
         {
             List<Exception>? errors = null;
             for (var i = 0; i < tasks.Length; i++)
