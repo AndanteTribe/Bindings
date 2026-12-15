@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -453,5 +454,91 @@ namespace Bindings.Tests
             await remaining;
             Assert.That(cancelled.IsCanceled, Is.True);
         });
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void CancellingAQueuedBindingPreservesOrderWhenItsSourceIsReused(int cancelledIndex)
+        {
+            using var cancellation = new CancellationTokenSource();
+            var order = new List<int>();
+            var pending = new[] { RecordAsync(0), RecordAsync(1), RecordAsync(2) };
+
+            cancellation.Cancel();
+            Assert.That(pending[cancelledIndex].IsCanceled, Is.True);
+            _ = Assert.Catch<OperationCanceledException>(() => pending[cancelledIndex].GetAwaiter().GetResult());
+            pending[cancelledIndex] = RecordAsync(3);
+
+            Canvas.ForceUpdateCanvases();
+            foreach (var task in pending)
+            {
+                Assert.That(task.IsCompletedSuccessfully, Is.True);
+                task.GetAwaiter().GetResult();
+            }
+            var expected = new List<int> { 0, 1, 2, 3 };
+            expected.RemoveAt(cancelledIndex);
+            Assert.That(order, Is.EqualTo(expected));
+
+            async ValueTask RecordAsync(int index)
+            {
+                var token = index == cancelledIndex ? cancellation.Token : default;
+                await BindingScheduler.EnqueueAsync(token).ConfigureAwait(false);
+                order.Add(index);
+            }
+        }
+
+        [Test]
+        public void InlineCancellationPreservesTheTokenAfterSourceDisposal()
+        {
+            var cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            var first = BindingScheduler.EnqueueAsync(default).ConfigureAwait(false).GetAwaiter();
+            var later = BindingScheduler.EnqueueAsync(token);
+            ValueTask next = default;
+            first.OnCompleted(() =>
+            {
+                first.GetResult();
+                next = BindingScheduler.EnqueueAsync(default);
+                using (cancellation)
+                {
+                    cancellation.Cancel();
+                }
+            });
+
+            Canvas.ForceUpdateCanvases();
+            Assert.That(later.IsCanceled, Is.True);
+            var error = Assert.Catch<OperationCanceledException>(() => later.GetAwaiter().GetResult());
+            Assert.That(error.CancellationToken, Is.EqualTo(token));
+            Assert.That(next.IsCompleted, Is.False);
+            Canvas.ForceUpdateCanvases();
+            Assert.That(next.IsCompletedSuccessfully, Is.True);
+            next.GetAwaiter().GetResult();
+        }
+
+        [Test]
+        public void NestedCanvasUpdateCannotRunNewBindingsAheadOfTheCurrentBatch()
+        {
+            var first = BindingScheduler.EnqueueAsync(default).ConfigureAwait(false).GetAwaiter();
+            var second = BindingScheduler.EnqueueAsync(default);
+            ValueTask next = default;
+            var secondWasPending = false;
+            first.OnCompleted(() =>
+            {
+                first.GetResult();
+                next = BindingScheduler.EnqueueAsync(default);
+                Canvas.ForceUpdateCanvases();
+                secondWasPending = !second.IsCompleted;
+            });
+
+            Canvas.ForceUpdateCanvases();
+            Assert.That(secondWasPending, Is.True);
+            Assert.That(second.IsCompletedSuccessfully, Is.True);
+            second.GetAwaiter().GetResult();
+            Assert.That(next.IsCompleted, Is.False);
+
+            Canvas.ForceUpdateCanvases();
+            Assert.That(next.IsCompletedSuccessfully, Is.True);
+            next.GetAwaiter().GetResult();
+        }
     }
 }

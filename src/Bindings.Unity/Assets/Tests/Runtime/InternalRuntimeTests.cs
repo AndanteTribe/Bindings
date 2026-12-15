@@ -90,7 +90,7 @@ namespace Bindings.Tests
             Assert.That(task.IsCompleted, Is.False);
             var completed = false;
             ((IValueTaskSource)source).OnCompleted(_ => completed = true, null, version, ValueTaskSourceOnCompletedFlags.None);
-            source.SetResult();
+            source.Complete();
             Assert.That(completed, Is.True);
             task.GetAwaiter().GetResult();
             var reused = BindingValueSource.Create();
@@ -98,11 +98,28 @@ namespace Bindings.Tests
             Assert.That(reused.Version, Is.Not.EqualTo(version));
             _ = Assert.Throws<InvalidOperationException>(() => ((IValueTaskSource)source).GetStatus(version));
             using var cancellation = new CancellationTokenSource();
-            reused.Registration = cancellation.Token.Register(() => { });
+            reused.RegisterCancellation(cancellation.Token, static state => ((BindingValueSource)state!).Complete());
             var cancelledTask = new ValueTask(reused, reused.Version);
-            reused.SetCancel();
+            cancellation.Cancel();
             Assert.That(cancelledTask.IsCanceled, Is.True);
-            _ = Assert.Throws<OperationCanceledException>(() => cancelledTask.GetAwaiter().GetResult());
+            var error = Assert.Throws<OperationCanceledException>(() => cancelledTask.GetAwaiter().GetResult());
+            Assert.That(error.CancellationToken, Is.EqualTo(cancellation.Token));
+        }
+
+        [Test]
+        public void BindingSourcePreservesTheTokenWhenCancellationRunsDuringRegistration()
+        {
+            using var cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            var source = BindingValueSource.Create();
+            var pending = new ValueTask(source, source.Version);
+            cancellation.Cancel();
+
+            source.RegisterCancellation(token, static state => ((BindingValueSource)state!).Complete());
+
+            Assert.That(pending.IsCanceled, Is.True);
+            var error = Assert.Throws<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
+            Assert.That(error.CancellationToken, Is.EqualTo(token));
         }
 
         [Test]
@@ -110,9 +127,9 @@ namespace Bindings.Tests
         {
             using var cancellation = new CancellationTokenSource();
             var source = BindingValueSource.Create();
-            source.Registration = cancellation.Token.Register(source.SetCancel);
+            source.RegisterCancellation(cancellation.Token, static state => ((BindingValueSource)state!).Complete());
             var task = new ValueTask(source, source.Version);
-            source.SetResult();
+            source.Complete();
             Assert.DoesNotThrow(cancellation.Cancel);
             Assert.That(task.IsCompletedSuccessfully, Is.True);
             Assert.DoesNotThrow(() => task.GetAwaiter().GetResult());
