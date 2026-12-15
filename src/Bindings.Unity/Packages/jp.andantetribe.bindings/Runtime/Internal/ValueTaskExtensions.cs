@@ -1,7 +1,9 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -9,6 +11,38 @@ namespace Bindings.Internal
 {
     internal static class ValueTaskExtensions
     {
+        public static async ValueTask AwaitAllAsync(ReadOnlyMemory<ValueTask> tasks, Exception? priorError)
+        {
+            List<Exception>? errors = null;
+            for (var i = 0; i < tasks.Length; i++)
+            {
+                try
+                {
+                    await tasks.Span[i];
+                }
+                catch (Exception ex)
+                {
+                    if (priorError == null)
+                    {
+                        priorError = ex;
+                    }
+                    else
+                    {
+                        (errors ??= new List<Exception> { priorError }).Add(ex);
+                    }
+                }
+            }
+
+            if (errors != null && !errors.TrueForAll(static error => error is OperationCanceledException))
+            {
+                throw new AggregateException(errors);
+            }
+            if (priorError != null)
+            {
+                ExceptionDispatchInfo.Capture(priorError).Throw();
+            }
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         [System.Diagnostics.DebuggerNonUserCode]
         public static void Forget(this ValueTask task)

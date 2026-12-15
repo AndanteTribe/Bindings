@@ -2,6 +2,7 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using UnityEngine;
 #if ENABLE_VCONTAINER
 using System.Collections.Generic;
 using VContainer;
@@ -17,6 +18,8 @@ namespace Bindings
 #endif
     public sealed class SingleAxisVirtualScrollViewModel : IViewModel
     {
+        private static readonly Action<Exception> s_logPublishException = LogPublishException;
+
         internal readonly ReadOnlyMemory<ScrollItemMvvmPublisher> _publishers;
         internal float _scrollRatio;
         private readonly IMvvmPublisher _publisher;
@@ -52,9 +55,30 @@ namespace Bindings
                 }
 
                 _scrollRatio = Math.Clamp(value, 0, 1);
-                _publisher.Publish(new ScrollToRatioMessage(_scrollRatio));
+                Publish(new ScrollToRatioMessage(_scrollRatio));
 
                 static void ThrowNaN() => throw new ArgumentOutOfRangeException(nameof(value));
+            }
+        }
+
+        private void Publish<T>(T message)
+        {
+            var awaiter = _publisher.PublishAsync(message).GetAwaiter();
+            if (awaiter.IsCompleted)
+            {
+                awaiter.CompleteSynchronously();
+            }
+            else
+            {
+                awaiter.UnsafeOnFaulted(s_logPublishException);
+            }
+        }
+
+        private static void LogPublishException(Exception exception)
+        {
+            if (Debug.isDebugBuild)
+            {
+                Debug.LogException(exception);
             }
         }
 

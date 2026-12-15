@@ -108,11 +108,30 @@ namespace MyApp
 
         partial void OnPostConstruct();
 
-        [global::System.Runtime.CompilerServices.MethodImpl(
-            global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static readonly global::System.Action<global::System.Exception> s_logPublishException = LogPublishException;
+
         private void PublishRebindMessage()
         {
-            _publisher.PublishRebindMessage<CounterViewModel>();
+            var awaiter = _publisher.PublishRebindMessageAsync<global::MyApp.CounterViewModel>().GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private void Publish<T>(T message)
+        {
+            var awaiter = _publisher.PublishAsync<T>(message).GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private static void LogPublishException(global::System.Exception exception)
+        {
+            if (global::UnityEngine.Debug.isDebugBuild)
+                global::UnityEngine.Debug.LogException(exception);
         }
     }
 }
@@ -334,8 +353,8 @@ Viewには、Binderの `[SerializeReference]` による保持のため、常に 
 **仕組み:**
 
 1. メッセージ型を定義します（通常は `readonly struct`）。
-2. ViewModel から `_publisher.Publish(new MyMessage(...))` を呼び出します。
-3. partial View クラスに `IMvvmSubscriber<MyMessage>` を実装し、`OnReceivedMessage` でメッセージを処理します。
+2. ViewModel に自動生成される `Publish` メソッドを `Publish(message)` のように呼び出します。
+3. 受信する partial View に `IMvvmSubscriber<T>` を実装し、`OnReceivedMessage` でメッセージを処理します。
 
 ```csharp
 // 1. メッセージを定義する
@@ -352,7 +371,7 @@ public partial class MyViewModel
     [Schema(PathResolver.UnityEngine.UI.Button.onClick)]
     private void OnConfirm()
     {
-        _publisher.Publish(new ShowDialogMessage("よろしいですか？"));
+        Publish(new ShowDialogMessage("よろしいですか？"));
     }
 }
 
@@ -366,7 +385,11 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 }
 ```
 
-`Binder` は、Views リスト内で該当の `IMvvmSubscriber<T>` を実装しているすべての View にメッセージを配信します。
+`Binder` は、Views リスト内で該当の `IMvvmSubscriber<T>` または `IAsyncMvvmSubscriber<T>` を実装しているすべての View にメッセージを配信します。
+
+非同期でメッセージを処理する場合は、`IAsyncMvvmSubscriber<T>` を実装し、`OnReceivedMessageAsync` で処理します。
+
+ViewModel 側で配信完了を待つ場合は、`Publish(message)` の代わりに `await _publisher.PublishAsync(message, cancellationToken)` を使用します。
 
 ## アナライザー診断
 
@@ -389,7 +412,6 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 
 | ID | レベル | 推奨事項 |
 |----|--------|----------|
-| [`BNDP001`](docs/diagnostics/BNDP001.ja.md) | エラー | 自分自身への再バインド要求には、等価な `_publisher.PublishRebindMessage<T>()` ではなく、生成された `PublishRebindMessage()` を使用する。 |
 | [`BNDP002`](docs/diagnostics/BNDP002.ja.md) | エラー | View 内で ViewModel を直接生成せず、View の外で生成して受け渡す。 |
 | [`BNDP003`](docs/diagnostics/BNDP003.ja.md) | エラー | 子 ViewModel を保持・公開するだけで自身の処理に使わない場合、その所有を親 ViewModel の外へ移す。 |
 | [`BNDP004`](docs/diagnostics/BNDP004.ja.md) | エラー | 引数を自分自身の公開 Schema プロパティへそのまま代入するだけのメソッドを作らず、プロパティへ直接代入する。 |
@@ -398,11 +420,11 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 
 ### 重大度の設定
 
-`.editorconfig`（推奨）またはコード分析ルールセットファイル（`.ruleset`）で、診断ごとに重大度を設定します。`.ruleset` はコンパイラに明示的に指定する必要があります。例えば `.editorconfig` で `BNDP001` を IDE の提案に留める場合は、次のように指定します。
+`.editorconfig`（推奨）またはコード分析ルールセットファイル（`.ruleset`）で、診断ごとに重大度を設定します。`.ruleset` はコンパイラに明示的に指定する必要があります。例えば `.editorconfig` で `BNDP002` を IDE の提案に留める場合は、次のように指定します。
 
 ```ini
 [*.cs]
-dotnet_diagnostic.BNDP001.severity = suggestion
+dotnet_diagnostic.BNDP002.severity = suggestion
 ```
 
 無効にする場合は `none` を指定します。ベストプラクティス診断をまとめて無効にするには、`dotnet_analyzer_diagnostic.category-Bindings.Practices.severity = none` を指定してください。

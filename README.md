@@ -108,11 +108,30 @@ namespace MyApp
 
         partial void OnPostConstruct();
 
-        [global::System.Runtime.CompilerServices.MethodImpl(
-            global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static readonly global::System.Action<global::System.Exception> s_logPublishException = LogPublishException;
+
         private void PublishRebindMessage()
         {
-            _publisher.PublishRebindMessage<CounterViewModel>();
+            var awaiter = _publisher.PublishRebindMessageAsync<global::MyApp.CounterViewModel>().GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private void Publish<T>(T message)
+        {
+            var awaiter = _publisher.PublishAsync<T>(message).GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private static void LogPublishException(global::System.Exception exception)
+        {
+            if (global::UnityEngine.Debug.isDebugBuild)
+                global::UnityEngine.Debug.LogException(exception);
         }
     }
 }
@@ -334,8 +353,8 @@ In addition to automatic UI rebinding, a ViewModel can send arbitrary messages t
 **How it works:**
 
 1. Define a message type (typically a `readonly struct`).
-2. Call `_publisher.Publish(new MyMessage(...))` from the ViewModel.
-3. Implement `IMvvmSubscriber<MyMessage>` on the partial View class to handle the message.
+2. Call `Publish(message)` in the ViewModel. The `Publish` method is generated automatically.
+3. Implement `IMvvmSubscriber<T>` on the partial View class and handle the message in `OnReceivedMessage`.
 
 ```csharp
 // 1. Define the message
@@ -352,7 +371,7 @@ public partial class MyViewModel
     [Schema(PathResolver.UnityEngine.UI.Button.onClick)]
     private void OnConfirm()
     {
-        _publisher.Publish(new ShowDialogMessage("Are you sure?"));
+        Publish(new ShowDialogMessage("Are you sure?"));
     }
 }
 
@@ -366,7 +385,11 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 }
 ```
 
-`Binder` delivers the message to every View in its list that implements `IMvvmSubscriber<T>` for the given `T`.
+`Binder` delivers the message to every View in its list that implements `IMvvmSubscriber<T>` or `IAsyncMvvmSubscriber<T>` for the given `T`.
+
+To handle messages asynchronously, implement `IAsyncMvvmSubscriber<T>` and handle the message in `OnReceivedMessageAsync`.
+
+To wait for all handlers to finish, use `await _publisher.PublishAsync(message, cancellationToken)` instead of `Publish(message)` in the ViewModel.
 
 ## Analyzer Diagnostics
 
@@ -389,7 +412,6 @@ Each ID links to its detailed cause, examples, exceptions, Code Fix availability
 
 | ID | Level | Recommendation |
 |----|-------|----------------|
-| [`BNDP001`](docs/diagnostics/BNDP001.md) | Error | For self-rebind requests, use the generated `PublishRebindMessage()` instead of an equivalent `_publisher.PublishRebindMessage<T>()` call. |
 | [`BNDP002`](docs/diagnostics/BNDP002.md) | Error | Construct ViewModels outside the View and pass them in, rather than constructing them inside the View. |
 | [`BNDP003`](docs/diagnostics/BNDP003.md) | Error | If a child ViewModel is only stored or exposed without being used in the parent's logic, move ownership outside the parent. |
 | [`BNDP004`](docs/diagnostics/BNDP004.md) | Error | Assign public Schema properties directly instead of writing methods that only copy arguments unchanged to those properties on the current instance. |
@@ -398,11 +420,11 @@ Each ID links to its detailed cause, examples, exceptions, Code Fix availability
 
 ### Configuring Severity
 
-Configure diagnostic severity with `.editorconfig` (recommended) or a code analysis rule set file (`.ruleset`). Rule set files must be explicitly supplied to the compiler. For example, to make `BNDP001` an IDE suggestion with `.editorconfig`:
+Configure diagnostic severity with `.editorconfig` (recommended) or a code analysis rule set file (`.ruleset`). Rule set files must be explicitly supplied to the compiler. For example, to make `BNDP002` an IDE suggestion with `.editorconfig`:
 
 ```ini
 [*.cs]
-dotnet_diagnostic.BNDP001.severity = suggestion
+dotnet_diagnostic.BNDP002.severity = suggestion
 ```
 
 Use `none` to disable a diagnostic. To disable all best-practice diagnostics, set `dotnet_analyzer_diagnostic.category-Bindings.Practices.severity = none`.

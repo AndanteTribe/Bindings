@@ -58,9 +58,19 @@ namespace Bindings.Tests
     internal sealed class RecordingPublisher : IMvvmPublisher
     {
         public readonly List<object> Messages = new();
+        public ValueTask PublishResult;
         public int RebindCount;
 
-        public void PublishRebindMessage<T>() where T : IViewModel => RebindCount++;
-        public void Publish<T>(T message) => Messages.Add(message!);
+        public ValueTask PublishRebindMessageAsync<T>(CancellationToken cancellationToken = default) where T : IViewModel
+        {
+            RebindCount++;
+            return default;
+        }
+
+        public ValueTask PublishAsync<T>(T message, CancellationToken cancellationToken = default)
+        {
+            Messages.Add(message!);
+            return PublishResult;
+        }
     }
 }

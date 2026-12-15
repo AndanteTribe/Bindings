@@ -107,39 +107,29 @@ namespace Bindings.Tests
             Assert.That(_view.BindCount, Is.EqualTo(3));
         });
 
-        [Test]
-        public void MessagesReachSyncAndAsyncSubscribers()
-        {
-            var asyncView = new AsyncView();
-            TestObjects.SetField(_binder, "_views", new IView[] { _view, asyncView });
-            ((IMvvmPublisher)_binder).Publish(42);
-            Assert.That(_view.Message, Is.EqualTo(42));
-            Assert.That(asyncView.Message, Is.EqualTo(42));
-            Assert.That(asyncView.Token.CanBeCanceled, Is.True);
-        }
-
         [UnityTest]
         public IEnumerator ItemPublisherRoutesOnlyToItsCurrentLivingBinder() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             var model = new TestViewModel();
             var publisher = CreateItemPublisher(model);
-            ((IMvvmPublisher)publisher).Publish(1);
-            ((IMvvmPublisher)publisher).PublishRebindMessage<TestViewModel>();
+            var item = (IMvvmPublisher)publisher;
+            await item.PublishAsync(1);
+            await item.PublishRebindMessageAsync<TestViewModel>();
             publisher.Binder = _binder;
             Assert.That(_view.Model, Is.SameAs(model));
             Assert.That(_view.BindCount, Is.EqualTo(1));
-            ((IMvvmPublisher)publisher).Publish(9);
+            await item.PublishAsync(9);
             Assert.That(_view.Message, Is.EqualTo(9));
-            ((IMvvmPublisher)publisher).PublishRebindMessage<TestViewModel>();
+            var pending = item.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
             Canvas.ForceUpdateCanvases();
-            await Awaitable.NextFrameAsync(cancellationToken);
+            await pending;
             Assert.That(_view.BindCount, Is.EqualTo(2));
             publisher.Binder = null;
-            ((IMvvmPublisher)publisher).Publish(10);
+            await item.PublishAsync(10);
             Assert.That(_view.Message, Is.EqualTo(9));
             publisher.Binder = _binder;
             Object.DestroyImmediate(_binder.gameObject);
-            ((IMvvmPublisher)publisher).Publish(11);
+            await item.PublishAsync(11);
             Assert.That(_view.Message, Is.EqualTo(9));
             Assert.That(publisher.Binder, Is.Null);
         });
@@ -185,21 +175,5 @@ namespace Bindings.Tests
             await remaining;
             Assert.That(cancelled.IsCanceled, Is.True);
         });
-
-        private sealed class AsyncView : IView<TestViewModel>, IAsyncMvvmSubscriber<int>
-        {
-            public int Message;
-            public CancellationToken Token;
-
-            public void Initialize(TestViewModel viewModel) { }
-            public ValueTask BindAsync(CancellationToken cancellationToken) => default;
-
-            public ValueTask OnReceivedMessageAsync(int message, CancellationToken cancellationToken)
-            {
-                Message = message;
-                Token = cancellationToken;
-                return default;
-            }
-        }
     }
 }

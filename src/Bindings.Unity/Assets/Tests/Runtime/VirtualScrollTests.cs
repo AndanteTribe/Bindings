@@ -3,7 +3,9 @@
 using System;
 using System.Collections;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -61,6 +63,39 @@ namespace Bindings.Tests
             _ = Assert.Throws<ArgumentOutOfRangeException>(() => model.ScrollRatio = float.NaN);
             Assert.That(publisher.Messages.Count, Is.EqualTo(1));
             Assert.That(model.ScrollRatio, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void DeferredScrollFailureIdentifiesPublishingViewModel()
+        {
+            var pending = new TaskCompletionSource<bool>();
+            var publisher = new RecordingPublisher { PublishResult = new ValueTask(pending.Task) };
+            var model = new SingleAxisVirtualScrollViewModel(default, publisher)
+            {
+                ScrollRatio = 1
+            };
+
+            const string message = "Deferred scroll failure";
+            var trace = string.Empty;
+            Application.logMessageReceived += CaptureTrace;
+            try
+            {
+                LogAssert.Expect(LogType.Exception, new Regex(message));
+                pending.SetException(new InvalidOperationException(message));
+            }
+            finally
+            {
+                Application.logMessageReceived -= CaptureTrace;
+            }
+            StringAssert.Contains(nameof(SingleAxisVirtualScrollViewModel), trace);
+
+            void CaptureTrace(string condition, string stackTrace, LogType type)
+            {
+                if (type == LogType.Exception && condition.Contains(message))
+                {
+                    trace = stackTrace;
+                }
+            }
         }
 
         [UnityTest]

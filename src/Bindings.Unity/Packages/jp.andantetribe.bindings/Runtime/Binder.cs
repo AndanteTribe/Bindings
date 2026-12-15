@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -141,18 +142,62 @@ namespace Bindings
         }
 
         /// <inheritdoc />
-        void IMvvmPublisher.Publish<T>(T message)
+        ValueTask IMvvmPublisher.PublishAsync<T>(T message, CancellationToken cancellationToken)
         {
-            foreach (var view in _views.AsSpan())
+            if (cancellationToken.IsCancellationRequested)
             {
-                switch (view)
+                return new ValueTask(Task.FromCanceled(cancellationToken));
+            }
+
+            return PublishCoreAsync(this, message, cancellationToken);
+
+            static async ValueTask PublishCoreAsync(Binder self, T message, CancellationToken cancellationToken)
+            {
+                var views = self._views;
+                ValueTask[]? tasks = null;
+                var count = 0;
+                CancellationTokenSource? source = null;
+                Exception? priorError = null;
+                try
                 {
-                    case IMvvmSubscriber<T> subscriber:
-                        subscriber.OnReceivedMessage(message);
-                        break;
-                    case IAsyncMvvmSubscriber<T> subscriber:
-                        subscriber.OnReceivedMessageAsync(message, destroyCancellationToken).Forget();
-                        break;
+                    foreach (var view in views)
+                    {
+                        switch (view)
+                        {
+                            case IMvvmSubscriber<T> subscriber:
+                                subscriber.OnReceivedMessage(message);
+                                break;
+                            case IAsyncMvvmSubscriber<T> subscriber:
+                                if (tasks == null)
+                                {
+                                    tasks = ArrayPool<ValueTask>.Shared.Rent(views.Length);
+                                    cancellationToken = self.destroyCancellationToken is var ct && cancellationToken.CanBeCanceled && cancellationToken != ct
+                                        ? (source = CancellationTokenSource.CreateLinkedTokenSource(ct, cancellationToken)).Token : ct;
+                                }
+                                tasks[count] = subscriber.OnReceivedMessageAsync(message, cancellationToken);
+                                count++;
+                                break;
+                        }
+                    }
+                }
+                catch (Exception ex) when (tasks != null)
+                {
+                    priorError = ex;
+                }
+
+                if (tasks == null)
+                {
+                    return;
+                }
+                try
+                {
+                    // TODO: Avoid using "ValueTaskExtensions" (required to rename)
+                    await ValueTaskExtensions.AwaitAllAsync(tasks.AsMemory(0, count), priorError);
+                }
+                finally
+                {
+                    ArrayPool<ValueTask>.Shared.Return(tasks, clearArray: true);
+                    source?.Dispose();
                 }
             }
         }
