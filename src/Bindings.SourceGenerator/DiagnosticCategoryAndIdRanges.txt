@@ -1,2 +1,2 @@
 Bindings: BND001-BND007
-Bindings.Practices: BNDP001-BNDP006
+Bindings.Practices: BNDP002-BNDP006

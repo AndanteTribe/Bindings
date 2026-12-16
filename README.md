@@ -11,7 +11,7 @@ English | [日本語](README_JA.md)
 
 It provides a Roslyn Source Generator that automatically generates ViewModel and View partial classes from annotated C# code, eliminating boilerplate and keeping UI bindings in sync with your data models.
 
-Bind requests triggered by `PublishRebindMessage()` are **batched** internally and executed all at once just before the Canvas renders (`Canvas.preWillRenderCanvases`), avoiding redundant updates within a single frame.
+Rebind requests are **batched** just before the Canvas renders (`Canvas.preWillRenderCanvases`). Requests queued for the same view share one binding and its result. The first call to `publisher.PublishRebindMessageAsync<T>()` supplies the cancellation token for that binding. Later callers can cancel only their own wait.
 
 ## Requirements
 - Unity 6000.0 or later
@@ -108,11 +108,30 @@ namespace MyApp
 
         partial void OnPostConstruct();
 
-        [global::System.Runtime.CompilerServices.MethodImpl(
-            global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static readonly global::System.Action<global::System.Exception> s_logPublishException = LogPublishException;
+
         private void PublishRebindMessage()
         {
-            _publisher.PublishRebindMessage<CounterViewModel>();
+            var awaiter = _publisher.PublishRebindMessageAsync<global::MyApp.CounterViewModel>().GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private void Publish<T>(T message)
+        {
+            var awaiter = _publisher.PublishAsync<T>(message).GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private static void LogPublishException(global::System.Exception exception)
+        {
+            if (global::UnityEngine.Debug.isDebugBuild)
+                global::UnityEngine.Debug.LogException(exception);
         }
     }
 }
@@ -171,7 +190,7 @@ namespace MyApp
         partial void OnPostBind();
     }
 
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
     public sealed partial class CounterView : global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>
     {
         void global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>.OnReceivedMessage(
@@ -191,19 +210,20 @@ namespace MyApp
 
 1. Add a `Binder` component to a GameObject in your scene.
 2. In the Inspector, assign the generated `CounterView` instance to the **Views** list.
-3. Call `binder.Initialize(viewModel)` to associate the ViewModel, then call `binder.Run()` (or enable **Run On Start**) to bind the UI.
+3. Call `binder.Initialize(viewModel)` to associate the ViewModel, then use `await binder.RunAsync()` (or enable **Run On Start**) to bind the UI. The optional cancellation token applies only to this call, not to later refreshes.
 
 ```csharp
 public class GameEntry : MonoBehaviour
 {
     [SerializeField] private Binder _binder;
 
-    private void Start()
+    private async void Start()
     {
         var model = new CounterModel();
         var publisher = _binder; // Binder implements IMvvmPublisher
         var viewModel = new CounterViewModel(model, publisher);
         _binder.Initialize(viewModel);
+        await _binder.RunAsync();
     }
 }
 ```
@@ -323,7 +343,7 @@ Binding applies field schemas first, then method event schemas. TMP text uses `T
 
 With `requireBindImplementation: true`, implement `IView.BindAsync` on the partial View and call its generated `BindAll()` when ready. The default implementation calls `BindAll()` synchronously and returns a completed `ValueTask`.
 
-The debug subscriber is compiled under `UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT`. It applies only field bindings, followed by the same completion hooks; it does not re-register event listeners.
+`DebugBindMessage` and its subscriber are compiled under `DEBUG || UNITY_ENABLE_CHECKS`. The subscriber applies only field bindings, followed by the same completion hooks; it does not re-register event listeners.
 
 Views always receive `[Serializable]` for the Binder's `[SerializeReference]` storage; their ViewModel reference is non-serialized.
 
@@ -334,8 +354,8 @@ In addition to automatic UI rebinding, a ViewModel can send arbitrary messages t
 **How it works:**
 
 1. Define a message type (typically a `readonly struct`).
-2. Call `_publisher.Publish(new MyMessage(...))` from the ViewModel.
-3. Implement `IMvvmSubscriber<MyMessage>` on the partial View class to handle the message.
+2. Call `Publish(message)` in the ViewModel. The `Publish` method is generated automatically.
+3. Implement `IMvvmSubscriber<T>` on the partial View class and handle the message in `OnReceivedMessage`.
 
 ```csharp
 // 1. Define the message
@@ -352,7 +372,7 @@ public partial class MyViewModel
     [Schema(PathResolver.UnityEngine.UI.Button.onClick)]
     private void OnConfirm()
     {
-        _publisher.Publish(new ShowDialogMessage("Are you sure?"));
+        Publish(new ShowDialogMessage("Are you sure?"));
     }
 }
 
@@ -366,7 +386,11 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 }
 ```
 
-`Binder` delivers the message to every View in its list that implements `IMvvmSubscriber<T>` for the given `T`.
+`Binder` delivers the message to every View in its list that implements `IMvvmSubscriber<T>` or `IAsyncMvvmSubscriber<T>` for the given `T`.
+
+To handle messages asynchronously, implement `IAsyncMvvmSubscriber<T>` and handle the message in `OnReceivedMessageAsync`.
+
+To wait for all handlers to finish, use `await _publisher.PublishAsync(message, cancellationToken)` instead of `Publish(message)` in the ViewModel.
 
 ## Analyzer Diagnostics
 
@@ -389,7 +413,6 @@ Each ID links to its detailed cause, examples, exceptions, Code Fix availability
 
 | ID | Level | Recommendation |
 |----|-------|----------------|
-| [`BNDP001`](docs/diagnostics/BNDP001.md) | Error | For self-rebind requests, use the generated `PublishRebindMessage()` instead of an equivalent `_publisher.PublishRebindMessage<T>()` call. |
 | [`BNDP002`](docs/diagnostics/BNDP002.md) | Error | Construct ViewModels outside the View and pass them in, rather than constructing them inside the View. |
 | [`BNDP003`](docs/diagnostics/BNDP003.md) | Error | If a child ViewModel is only stored or exposed without being used in the parent's logic, move ownership outside the parent. |
 | [`BNDP004`](docs/diagnostics/BNDP004.md) | Error | Assign public Schema properties directly instead of writing methods that only copy arguments unchanged to those properties on the current instance. |
@@ -398,11 +421,11 @@ Each ID links to its detailed cause, examples, exceptions, Code Fix availability
 
 ### Configuring Severity
 
-Configure diagnostic severity with `.editorconfig` (recommended) or a code analysis rule set file (`.ruleset`). Rule set files must be explicitly supplied to the compiler. For example, to make `BNDP001` an IDE suggestion with `.editorconfig`:
+Configure diagnostic severity with `.editorconfig` (recommended) or a code analysis rule set file (`.ruleset`). Rule set files must be explicitly supplied to the compiler. For example, to make `BNDP002` an IDE suggestion with `.editorconfig`:
 
 ```ini
 [*.cs]
-dotnet_diagnostic.BNDP001.severity = suggestion
+dotnet_diagnostic.BNDP002.severity = suggestion
 ```
 
 Use `none` to disable a diagnostic. To disable all best-practice diagnostics, set `dotnet_analyzer_diagnostic.category-Bindings.Practices.severity = none`.
@@ -453,16 +476,15 @@ Create items in display order and pass them to `SingleAxisVirtualScrollViewModel
 ```csharp
 // models is a CounterModel[] in display order; binder is the outer Binder.
 var publishers = new ScrollItemMvvmPublisher[models.Length];
-for (var i = 0; i < models.Length; i++)
+for (var i = 0; i < publishers.Length; i++)
 {
-    var publisher = ScrollItemMvvmPublisher.Create(out var container);
-    container.Register(new CounterViewModel(models[i], publisher));
-    publishers[i] = publisher;
+    publishers[i] = ScrollItemMvvmPublisher.Create(out var container);
+    container.Register(new CounterViewModel(models[i], publishers[i]));
 }
 
 var scrollViewModel = new SingleAxisVirtualScrollViewModel(publishers, binder);
 binder.Initialize(scrollViewModel);
-binder.Run();
+_ = binder.RunAsync();
 ```
 
 Call `Register` on that item's `container` multiple times when an item has multiple ViewModels. You do not need to register item ViewModels with the outer Binder; they are assigned to item Binders automatically when displayed.
@@ -483,7 +505,7 @@ When an item leaves the visible area, its Binder can be reused for another item,
 
 ## VContainer Support (1.19.0 or later)
 
-When using [VContainer](https://github.com/hadashiA/VContainer), use `RegisterBinder` to register a Binder and its ViewModels together. `Initialize` is called automatically; call `Binder.Run()` yourself or enable **Run On Start**.
+When using [VContainer](https://github.com/hadashiA/VContainer), use `RegisterBinder` to register a Binder and its ViewModels together. `Initialize` is called automatically; use `await binder.RunAsync()` or enable **Run On Start**.
 
 `WithViewModel<T>()` also supports [generated-code optimization](#generated-code-optimization-with-withviewmodel).
 

@@ -1,8 +1,10 @@
 #nullable enable
 
 using System;
+using System.Buffers;
 using System.Threading;
 using System.Threading.Tasks;
+using Bindings.Internal;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.UI;
@@ -18,8 +20,8 @@ namespace Bindings
     /// Lane Count specifies columns for vertical scrolling or rows for horizontal scrolling.
     /// </remarks>
     [Serializable]
-    public sealed class SingleAxisVirtualScrollView : IView<SingleAxisVirtualScrollViewModel>, IMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+    public sealed class SingleAxisVirtualScrollView : IView<SingleAxisVirtualScrollViewModel>, IAsyncMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>
+#if DEBUG || UNITY_ENABLE_CHECKS
         , IMvvmSubscriber<DebugBindMessage>
 #endif
     {
@@ -102,24 +104,25 @@ namespace Bindings
                 self._boundPublishers = publishers;
                 self._scrollRect.onValueChanged.AddListener(self._onScrollValueChanged);
                 self.SetScrollPosition(viewModel.ScrollRatio);
-                self.OnScrollValueChanged(self._scrollRect.normalizedPosition);
+                await self.UpdateVisibleItemsAsync(self._scrollRect.normalizedPosition, cancellationToken);
             }
         }
 
-        void IMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>.OnReceivedMessage(
-            SingleAxisVirtualScrollViewModel.ScrollToRatioMessage message)
+        ValueTask IAsyncMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>.OnReceivedMessageAsync(
+            SingleAxisVirtualScrollViewModel.ScrollToRatioMessage message, CancellationToken cancellationToken)
         {
-            if (!_boundPublishers.IsEmpty)
+            if (_boundPublishers.IsEmpty)
             {
-                SetScrollPosition(message.Ratio);
-                OnScrollValueChanged(_scrollRect.normalizedPosition);
+                return default;
             }
+            SetScrollPosition(message.Ratio);
+            return UpdateVisibleItemsAsync(_scrollRect.normalizedPosition, cancellationToken);
         }
 
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
         void IMvvmSubscriber<DebugBindMessage>.OnReceivedMessage(DebugBindMessage message)
         {
-            // Do not call OnScrollValueChanged.
+            // Preview the position without binding items.
             message.BindTo(this);
             SetScrollPosition(_viewModel.ScrollRatio);
         }
@@ -175,11 +178,27 @@ namespace Bindings
             }
         }
 
-        private void OnScrollValueChanged(Vector2 position)
+        private async void OnScrollValueChanged(Vector2 position)
+        {
+            try
+            {
+                await UpdateVisibleItemsAsync(position, default);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (Debug.isDebugBuild)
+                {
+                    Debug.LogException(ex);
+                }
+            }
+        }
+
+        private async ValueTask UpdateVisibleItemsAsync(Vector2 position, CancellationToken cancellationToken)
         {
             _viewModel._scrollRatio = Mathf.Clamp01(_axis == RectTransform.Axis.Vertical ? 1 - position.y : position.x);
 
-            var items = _items.Span;
+            var items = _items;
             if (items.IsEmpty)
             {
                 return;
@@ -219,36 +238,60 @@ namespace Bindings
                 var slot = (_visibleStart + i) % items.Length;
                 if ((slot - start + items.Length) % items.Length >= count)
                 {
-                    items[slot].gameObject.SetActive(false);
+                    items.Span[slot].gameObject.SetActive(false);
                 }
             }
             _firstIndex = first;
             _visibleStart = start;
             _visibleCount = count;
 
-            for (var i = 0; i < _visibleCount; i++)
+            var tasks = ArrayPool<ValueTask>.Shared.Rent(count);
+            var started = 0;
+            Exception? priorError = null;
+            try
             {
-                var index = first + i;
-                if (index >= previousFirst && index < previousEnd)
+                for (var i = 0; i < count; i++)
                 {
-                    continue;
+                    var index = first + i;
+                    if (index >= previousFirst && index < previousEnd)
+                    {
+                        continue;
+                    }
+
+                    var item = items.Span[(start + i) % items.Length];
+                    var rect = (RectTransform)item.transform;
+                    var step = index / _laneCount;
+                    var lane = index % _laneCount;
+                    var laneSize = rect.rect.size[1 - (int)_axis];
+                    var pivot = rect.pivot;
+                    var laneOffset = (lane - (_laneCount - 1) * 0.5f) * (laneSize + _laneSpacing);
+                    rect.localPosition = _axis == RectTransform.Axis.Vertical
+                        ? new Vector3(
+                            contentRect.center.x + laneOffset + (pivot.x - 0.5f) * laneSize,
+                            contentRect.yMax - step * pitch - (1 - pivot.y) * _itemSize, 0)
+                        : new Vector3(
+                            contentRect.xMin + step * pitch + pivot.x * _itemSize,
+                            contentRect.center.y - laneOffset + (pivot.y - 0.5f) * laneSize, 0);
+
+                    _boundPublishers.Span[index].Binder = item;
+                    tasks[started] = item.RunAsync(cancellationToken);
+                    started++;
+                    item.gameObject.SetActive(true);
                 }
-                var item = items[(_visibleStart + i) % items.Length];
-                var rect = (RectTransform)item.transform;
-                var step = index / _laneCount;
-                var lane = index % _laneCount;
-                var laneSize = rect.rect.size[1 - (int)_axis];
-                var pivot = rect.pivot;
-                var laneOffset = (lane - (_laneCount - 1) * 0.5f) * (laneSize + _laneSpacing);
-                rect.localPosition = _axis == RectTransform.Axis.Vertical
-                    ? new Vector3(
-                        contentRect.center.x + laneOffset + (pivot.x - 0.5f) * laneSize,
-                        contentRect.yMax - step * pitch - (1 - pivot.y) * _itemSize, 0)
-                    : new Vector3(
-                        contentRect.xMin + step * pitch + pivot.x * _itemSize,
-                        contentRect.center.y - laneOffset + (pivot.y - 0.5f) * laneSize, 0);
-                _boundPublishers.Span[index].Binder = item;
-                item.gameObject.SetActive(true);
+            }
+            catch (Exception ex)
+            {
+                priorError = ex;
+            }
+
+            try
+            {
+                await tasks.AsMemory(0, started).AwaitAllAsync(priorError);
+            }
+            finally
+            {
+                Array.Clear(tasks, 0, started);
+                ArrayPool<ValueTask>.Shared.Return(tasks);
             }
         }
 

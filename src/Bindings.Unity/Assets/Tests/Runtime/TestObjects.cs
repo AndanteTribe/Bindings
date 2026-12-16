@@ -35,12 +35,23 @@ namespace Bindings.Tests
     {
     }
 
+    internal sealed class BindingView : IView<TestViewModel>
+    {
+        private readonly Func<CancellationToken, ValueTask> _bind;
+
+        public BindingView(Func<CancellationToken, ValueTask> bind) => _bind = bind;
+        public void Initialize(TestViewModel viewModel) { }
+        public ValueTask BindAsync(CancellationToken cancellationToken) => _bind(cancellationToken);
+    }
+
     [Serializable]
     internal sealed class RecordingView : IView<TestViewModel>, IMvvmSubscriber<int>
     {
+        [NonSerialized]
         public TestViewModel? Model;
         public int BindCount;
         public int Message;
+        [NonSerialized]
         public CancellationToken Token;
 
         public void Initialize(TestViewModel viewModel) => Model = viewModel;
@@ -58,9 +69,19 @@ namespace Bindings.Tests
     internal sealed class RecordingPublisher : IMvvmPublisher
     {
         public readonly List<object> Messages = new();
+        public ValueTask PublishResult;
         public int RebindCount;
 
-        public void PublishRebindMessage<T>() where T : IViewModel => RebindCount++;
-        public void Publish<T>(T message) => Messages.Add(message!);
+        public ValueTask PublishRebindMessageAsync<T>(CancellationToken cancellationToken = default) where T : IViewModel
+        {
+            RebindCount++;
+            return default;
+        }
+
+        public ValueTask PublishAsync<T>(T message, CancellationToken cancellationToken = default)
+        {
+            Messages.Add(message!);
+            return PublishResult;
+        }
     }
 }

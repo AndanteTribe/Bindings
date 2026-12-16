@@ -39,7 +39,7 @@ Move construction to an external composition point, such as a bootstrap componen
 // In the external bootstrap, not in the View:
 var viewModel = new CounterViewModel(binder);
 binder.Initialize(viewModel);
-binder.Run();
+await binder.RunAsync();
 ```
 
 There is no automatic Code Fix because selecting the owner and injection strategy requires an architectural decision.

@@ -14,9 +14,9 @@ public class ViewModelBinderAnalyzerTests
     private const string Stubs = ViewModelGeneratorTests.AttributeStubs + ViewModelGeneratorTests.RuntimeStubs + """
         namespace Bindings {
             public sealed class Binder : IMvvmPublisher {
-                public void Run() { }
-                public void PublishRebindMessage<T>() where T : IViewModel { }
-                public void Publish<T>(T message) { }
+                public System.Threading.Tasks.ValueTask RunAsync() => default;
+                public System.Threading.Tasks.ValueTask PublishRebindMessageAsync<T>(System.Threading.CancellationToken cancellationToken = default) where T : IViewModel => default;
+                public System.Threading.Tasks.ValueTask PublishAsync<T>(T message, System.Threading.CancellationToken cancellationToken = default) => default;
             }
         }
         public class Host {
@@ -31,11 +31,11 @@ public class ViewModelBinderAnalyzerTests
     [Theory]
     [InlineData("public global::Bindings.Binder Value;", "global::Bindings.Binder")]
     [InlineData("public System.Collections.Generic.List<Alias[]> Items;", "Alias")]
-    [InlineData("public void Restart(IMvvmPublisher p) => ((Binder)p).Run();", "Binder")]
+    [InlineData("public System.Threading.Tasks.ValueTask RestartAsync(IMvvmPublisher p) => ((Binder)p).RunAsync();", "Binder")]
     [InlineData("public bool Check(IMvvmPublisher p) => p is Binder;", "Binder")]
     [InlineData("public string Name => nameof(Bindings.Binder);", "Binder")]
-    [InlineData("public void Restart() => Host.Get().Run();", "Host.Get()")]
-    [InlineData("public void Restart(Host host) => host[0].Run();", "host[0]")]
+    [InlineData("public System.Threading.Tasks.ValueTask RestartAsync() => Host.Get().RunAsync();", "Host.Get()")]
+    [InlineData("public System.Threading.Tasks.ValueTask RestartAsync(Host host) => host[0].RunAsync();", "host[0]")]
     [InlineData("public class Helper { public Alias Value; }", "Alias")]
     public async Task ReportsDirectReferences(string member, string location)
     {
@@ -56,7 +56,9 @@ public class ViewModelBinderAnalyzerTests
             using Bindings;
             namespace Other { public class Binder { } }
             class CounterViewModel : IViewModel {
-                public CounterViewModel(IMvvmPublisher publisher) => publisher.Publish(1);
+                public CounterViewModel(IMvvmPublisher publisher) => _publisher = publisher;
+                private readonly IMvvmPublisher _publisher;
+                public System.Threading.Tasks.ValueTask SendAsync() => _publisher.PublishAsync(1);
                 public Other.Binder Unrelated;
                 public abstract class ItemView : IView { public Bindings.Binder Child; public abstract System.Threading.Tasks.ValueTask BindAsync(System.Threading.CancellationToken token); }
             }
@@ -72,7 +74,7 @@ public class ViewModelBinderAnalyzerTests
         var compilation = BindingsUsageAnalyzerTests.CreateCompilation("""
             abstract class Base : Bindings.IViewModel { }
             partial class CounterViewModel : Base { }
-            partial class CounterViewModel { void Restart() { var binder = Host.Get(); binder.Run(); } }
+            partial class CounterViewModel { System.Threading.Tasks.ValueTask RestartAsync() { var binder = Host.Get(); return binder.RunAsync(); } }
             """, Stubs, "Counter.g.cs");
         var diagnostics = await AnalyzeAsync(compilation);
         Assert.Contains(diagnostics, diagnostic => diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan) == "binder");

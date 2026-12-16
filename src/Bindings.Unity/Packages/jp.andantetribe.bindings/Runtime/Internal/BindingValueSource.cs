@@ -8,50 +8,69 @@ using System.Threading.Tasks.Sources;
 
 namespace Bindings.Internal
 {
-    internal sealed class BindingValueSource : IValueTaskSource
+#if UNITY_6000_6_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+    internal sealed partial class BindingValueSource : IValueTaskSource
     {
         private static BindingValueSource? s_head;
-        private BindingValueSource? _next;
+        private CancellationToken _cancellationToken;
+        private CancellationTokenRegistration _registration;
+        private ValueTaskSourceState _state;
 
         private ManualResetValueTaskSourceCore<Unit> _core = new()
         {
             RunContinuationsAsynchronously = false
         };
-        public CancellationTokenRegistration Registration { get; set; }
 
-        public short Version
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _core.Version;
-        }
+        // A source belongs to either the scheduler queue or the pool, never both.
+        public BindingValueSource? Next { get; set; }
 
         private BindingValueSource()
         {
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static BindingValueSource Create()
+        public static BindingValueSource Create(CancellationToken cancellationToken, out short token)
         {
-            if (s_head == null)
+            var source = s_head ?? new BindingValueSource();
+            s_head = source.Next;
+            source.Next = null;
+            if (cancellationToken.CanBeCanceled)
             {
-                return new BindingValueSource();
+                // Unity's CancellationTokenRegistration.Token can throw after the caller disposes its source.
+                source._cancellationToken = cancellationToken;
+                source._registration = cancellationToken.UnsafeRegister(static state => ((BindingValueSource)state!).Cancel(), source);
             }
-
-            var instance = s_head;
-            s_head = instance._next;
-            instance._next = null;
-            return instance;
+            token = source._core.Version;
+            return source;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetResult()
+        private void Cancel()
         {
-            Registration.Dispose();
-            Registration = default;
-            _core.SetResult(Unit.Default);
+            _state |= ValueTaskSourceState.Canceled;
+            _core.SetException(new OperationCanceledException(_cancellationToken));
         }
 
-        public void SetCancel() => _core.SetException(new OperationCanceledException(Registration.Token));
+        public void Complete()
+        {
+            _registration.Dispose();
+            _registration = default;
+            if (!_state.HasFlags(ValueTaskSourceState.Canceled))
+            {
+                // Another cancellation callback can trigger completion before ours runs.
+                if (_cancellationToken.IsCancellationRequested)
+                {
+                    Cancel();
+                }
+                else
+                {
+                    _core.SetResult(Unit.Default);
+                }
+            }
+            _cancellationToken = default;
+            Release(ValueTaskSourceState.Completed);
+        }
 
         [DebuggerNonUserCode]
         void IValueTaskSource.GetResult(short token)
@@ -62,7 +81,7 @@ namespace Bindings.Internal
             }
             finally
             {
-                Reset();
+                Release(ValueTaskSourceState.Consumed);
             }
         }
 
@@ -73,13 +92,17 @@ namespace Bindings.Internal
         void IValueTaskSource.OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
             => _core.OnCompleted(continuation, state, token, flags);
 
-        private void Reset()
+        private void Release(ValueTaskSourceState flag)
         {
-            Registration.Dispose();
-            Registration = default;
-            _core.Reset();
-            _next = s_head;
-            s_head = this;
+            // Cancellation can resume the caller while the queue still owns Next.
+            _state |= flag;
+            if (_state.HasFlags(ValueTaskSourceState.Released))
+            {
+                _state = ValueTaskSourceState.None;
+                _core.Reset();
+                Next = s_head;
+                s_head = this;
+            }
         }
     }
 }
