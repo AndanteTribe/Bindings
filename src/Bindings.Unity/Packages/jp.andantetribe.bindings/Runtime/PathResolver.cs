@@ -104,6 +104,7 @@ namespace Bindings
                 public const string sortingOrder = nameof(UnityEngine) + "." + nameof(G_UnityEngine.Canvas) + "." + nameof(G_UnityEngine.Canvas.sortingOrder);
                 public const string targetDisplay = nameof(UnityEngine) + "." + nameof(G_UnityEngine.Canvas) + "." + nameof(G_UnityEngine.Canvas.targetDisplay);
                 public const string updateRectTransformForStandalone = nameof(UnityEngine) + "." + nameof(G_UnityEngine.Canvas) + "." + nameof(G_UnityEngine.Canvas.updateRectTransformForStandalone);
+                public const string useReflectionProbes = nameof(UnityEngine) + "." + nameof(G_UnityEngine.Canvas) + "." + nameof(G_UnityEngine.Canvas.useReflectionProbes);
                 public const string vertexColorAlwaysGammaSpace = nameof(UnityEngine) + "." + nameof(G_UnityEngine.Canvas) + "." + nameof(G_UnityEngine.Canvas.vertexColorAlwaysGammaSpace);
                 public const string worldCamera = nameof(UnityEngine) + "." + nameof(G_UnityEngine.Canvas) + "." + nameof(G_UnityEngine.Canvas.worldCamera);
                 public const string enabled = nameof(UnityEngine) + "." + nameof(G_UnityEngine.Behaviour) + "." + nameof(G_UnityEngine.Behaviour.enabled);
@@ -178,6 +179,7 @@ namespace Bindings
                 public const string offsetMax = nameof(UnityEngine) + "." + nameof(G_UnityEngine.RectTransform) + "." + nameof(G_UnityEngine.RectTransform.offsetMax);
                 public const string offsetMin = nameof(UnityEngine) + "." + nameof(G_UnityEngine.RectTransform) + "." + nameof(G_UnityEngine.RectTransform.offsetMin);
                 public const string pivot = nameof(UnityEngine) + "." + nameof(G_UnityEngine.RectTransform) + "." + nameof(G_UnityEngine.RectTransform.pivot);
+                public const string sendChildDimensionsChange = nameof(UnityEngine) + "." + nameof(G_UnityEngine.RectTransform) + "." + nameof(G_UnityEngine.RectTransform.sendChildDimensionsChange);
                 public const string sizeDelta = nameof(UnityEngine) + "." + nameof(G_UnityEngine.RectTransform) + "." + nameof(G_UnityEngine.RectTransform.sizeDelta);
                 public static class rect
                 {
@@ -1025,6 +1027,7 @@ namespace Bindings
                 public const string spriteAsset = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.spriteAsset);
                 public const string styleSheet = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.styleSheet);
                 public const string text = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.text);
+                public const string textDirection = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textDirection);
                 public const string textPreprocessor = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textPreprocessor);
                 public const string textStyle = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textStyle);
                 public const string textWrappingMode = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textWrappingMode);
@@ -1111,6 +1114,7 @@ namespace Bindings
                 public const string spriteAsset = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.spriteAsset);
                 public const string styleSheet = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.styleSheet);
                 public const string text = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.text);
+                public const string textDirection = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textDirection);
                 public const string textPreprocessor = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textPreprocessor);
                 public const string textStyle = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textStyle);
                 public const string textWrappingMode = nameof(TMPro) + "." + nameof(G_TMPro.TMP_Text) + "." + nameof(G_TMPro.TMP_Text.textWrappingMode);

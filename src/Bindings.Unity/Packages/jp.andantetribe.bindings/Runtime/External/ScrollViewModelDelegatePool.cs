@@ -9,9 +9,7 @@ using VContainer;
 
 namespace Bindings
 {
-#if UNITY_6000_6_OR_NEWER
     [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
-#endif
     internal static partial class ScrollViewModelDelegatePool<TItem>
     {
         private static readonly ConcurrentBag<Entry> s_pool = new();

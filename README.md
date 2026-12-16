@@ -16,7 +16,10 @@ Rebind requests are **batched** just before the Canvas renders (`Canvas.preWillR
 ## Requirements
 - Unity 6000.7 or later
 - Unity uGUI 2.7.0 or later
-- C# 14: place a `csc.rsp` containing `-langversion:14` beside the consuming assembly's `.asmdef`. The package supplies its own scoped response file. Avoid `Assets/csc.rsp`, which also affects unrelated packages.
+- C# 14: place a `csc.rsp` containing `-langversion:14` beside the consuming assembly's `.asmdef`. The package samples already include this file. Avoid `Assets/csc.rsp`, which also affects unrelated packages.
+
+> [!IMPORTANT]
+> For Unity 6000.0 through 6000.6, use [Bindings 0.16.0](https://github.com/AndanteTribe/Bindings/blob/0.16.0/README.md). To install it via Package Manager, append `#0.16.0` to the Git URL below.
 
 ## Installation
 Open `Window > Package Manager`, select `[+] > Add package from git URL`, and enter the following URL:

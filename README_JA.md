@@ -16,7 +16,10 @@ Roslyn ソースジェネレーターを利用し、アノテーションを付�
 ## 要件
 - Unity 6000.7 以上
 - Unity uGUI 2.7.0 以上
-- C# 14: 利用側の `.asmdef` と同じフォルダーに `-langversion:14` を記載した `csc.rsp` を配置してください。パッケージ側には専用の設定を同梱しています。無関係なパッケージにも影響する `Assets/csc.rsp` での全体指定は避けてください。
+- C# 14: 利用側の `.asmdef` と同じフォルダーに `-langversion:14` を記載した `csc.rsp` を配置してください。パッケージのサンプルにはこのファイルを同梱しています。無関係なパッケージにも影響する `Assets/csc.rsp` での全体指定は避けてください。
+
+> [!IMPORTANT]
+> Unity 6000.0 以上 6000.7 未満では、[Bindings 0.16.0](https://github.com/AndanteTribe/Bindings/blob/0.16.0/README_JA.md) を使用してください。Package Manager からインストールする場合は、下記の Git URL の末尾に `#0.16.0` を付けてください。
 
 ## インストール
 `Window > Package Manager` から Package Manager ウィンドウを開き、`[+] > Add package from git URL` を選択して以下の URL を入力します。

@@ -18,9 +18,7 @@ namespace Bindings
 #endif
     public sealed class SingleAxisVirtualScrollViewModel : IViewModel
     {
-#if UNITY_6000_6_OR_NEWER
         [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
-#endif
         private static readonly Action<Exception> s_logPublishException = LogPublishException;
 
         internal readonly ReadOnlyMemory<ScrollItemMvvmPublisher> _publishers;

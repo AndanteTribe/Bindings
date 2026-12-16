@@ -11,20 +11,14 @@ namespace Bindings.Internal
     /// Resumes queued bindings in order before the canvas renders.
     /// </summary>
     /// <remarks>Both scheduling and cancellation must run on the Unity main thread.</remarks>
-#if UNITY_6000_6_OR_NEWER
     [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
-#endif
     internal static partial class BindingScheduler
     {
         private static BindingValueSource? s_head;
         private static BindingValueSource? s_tail;
         private static bool s_running;
 
-#if UNITY_6000_6_OR_NEWER
         [OnEnteringPlayMode]
-#else
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-#endif
         private static void Initialize()
         {
             Canvas.preWillRenderCanvases -= Run;
@@ -44,9 +38,7 @@ namespace Bindings.Internal
 #endif
         }
 
-#if UNITY_6000_6_OR_NEWER
         [OnExitingPlayMode]
-#endif
         private static void Shutdown() => Canvas.preWillRenderCanvases -= Run;
 
         private static void Run()
