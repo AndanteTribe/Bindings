@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
 
 #nullable enable
 

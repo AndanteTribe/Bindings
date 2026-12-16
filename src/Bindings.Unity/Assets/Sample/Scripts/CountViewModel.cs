@@ -100,7 +100,7 @@ namespace Bindings.Sample
     //     partial void OnPostBind();
     // }
 
-    // #if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+    // #if DEBUG || UNITY_ENABLE_CHECKS
     //     public sealed partial class CountView : IMvvmSubscriber<global::Bindings.DebugBindMessage>
     //     {
     //         void IMvvmSubscriber<global::Bindings.DebugBindMessage>.OnReceivedMessage(global::Bindings.DebugBindMessage message)

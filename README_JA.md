@@ -190,7 +190,7 @@ namespace MyApp
         partial void OnPostBind();
     }
 
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
     public sealed partial class CounterView : global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>
     {
         void global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>.OnReceivedMessage(
@@ -343,7 +343,7 @@ Schema属性を複数付けても、フィールドごとに生成する公開�
 
 `requireBindImplementation: true` の場合は、partial Viewに `IView.BindAsync` を実装し、準備できた時点で生成済みの `BindAll()` を呼んでください。既定の実装は `BindAll()` を同期実行し、完了済みの `ValueTask` を返します。
 
-デバッグ用サブスクライバーは `UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT` の条件でコンパイルします。フィールドのバインドだけを適用して同じ完了フックを呼び、イベントリスナーの再登録は行いません。
+`DebugBindMessage` とそのサブスクライバーは `DEBUG || UNITY_ENABLE_CHECKS` の条件でコンパイルします。サブスクライバーはフィールドのバインドだけを適用して同じ完了フックを呼び、イベントリスナーの再登録は行いません。
 
 Viewには、Binderの `[SerializeReference]` による保持のため、常に `[Serializable]` を付与します。ViewModelへの参照はシリアライズしません。
 

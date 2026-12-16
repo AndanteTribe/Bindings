@@ -19,7 +19,7 @@ namespace Bindings
         {
             var injectorType = typeof(T).GetNestedType("__BindingsInjector", BindingFlags.NonPublic);
             Injector = injectorType != null && typeof(IInjector).IsAssignableFrom(injectorType)
-                ? (IInjector)Activator.CreateInstance(injectorType, true)!
+                ? (IInjector)Activator.CreateInstance(injectorType, true)
                 : InjectorCache.GetOrBuild(typeof(T));
         }
     }

@@ -89,7 +89,9 @@ namespace Bindings
         void OnReceivedMessage(T message);
     }
 
+#if DEBUG || UNITY_ENABLE_CHECKS
     public sealed class DebugBindMessage { public void BindTo(object view) { } }
+#endif
 }
 
 namespace Bindings
@@ -160,18 +162,19 @@ namespace UnityEngine.Events
     private static (string? ViewModelSource, string? ViewSource) RunGenerator(
         string userCode,
         out GeneratorDriverRunResult runResult,
-        out Compilation outputCompilation)
+        out Compilation outputCompilation,
+        CSharpParseOptions? parseOptions = null)
     {
         var generator = new ViewModelGenerator();
-        var driver = CSharpGeneratorDriver.Create(generator);
+        var driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()], parseOptions: parseOptions);
 
         var compilation = CSharpCompilation.Create(
             "TestAssembly",
             new[]
             {
-                CSharpSyntaxTree.ParseText(AttributeStubs),
-                CSharpSyntaxTree.ParseText(RuntimeStubs),
-                CSharpSyntaxTree.ParseText(userCode),
+                CSharpSyntaxTree.ParseText(AttributeStubs, parseOptions),
+                CSharpSyntaxTree.ParseText(RuntimeStubs, parseOptions),
+                CSharpSyntaxTree.ParseText(userCode, parseOptions),
             },
             new[]
             {
@@ -416,30 +419,20 @@ namespace VContainer
     }
 
     [Theory]
-    [InlineData(false, false, true)]
-    [InlineData(false, true, false)]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, true)]
-    public void DebugToolkitSubscriberFollowsEditorAndDisableSymbols(bool editor, bool disabled, bool expected)
+    [InlineData(false)]
+    [InlineData(false, "UNITY_INCLUDE_INSTRUMENTATION")]
+    [InlineData(true, "DEBUG")]
+    [InlineData(true, "UNITY_ENABLE_CHECKS")]
+    [InlineData(true, "DEBUG", "UNITY_ENABLE_CHECKS")]
+    public void DebugBindSubscriberFollowsDebugAndChecksSymbols(bool expected, params string[] symbols)
     {
-        var (_, viewSource) = RunGenerator("[Bindings.ViewModel] public partial class CounterViewModel { }");
-        Assert.NotNull(viewSource);
-        Assert.Contains("#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT", viewSource);
+        var (_, viewSource) = RunGenerator("[Bindings.ViewModel] public partial class CounterViewModel { }",
+            out _, out var compilation, new CSharpParseOptions(preprocessorSymbols: symbols));
+        Assert.Contains("#if DEBUG || UNITY_ENABLE_CHECKS", viewSource);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
-        var symbols = new List<string>();
-        if (editor)
-        {
-            symbols.Add("UNITY_EDITOR");
-        }
-        if (disabled)
-        {
-            symbols.Add("DISABLE_DEBUGTOOLKIT");
-        }
-
-        var tree = CSharpSyntaxTree.ParseText(viewSource, new CSharpParseOptions(preprocessorSymbols: symbols));
-        var hasSubscriber = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
-            .Any(static declaration => declaration.BaseList?.Types.Any(static type =>
-                type.Type.ToString().Contains("IMvvmSubscriber<global::Bindings.DebugBindMessage>")) == true);
+        var hasSubscriber = compilation.GetTypeByMetadataName("CounterView")!.Interfaces
+            .Any(static type => type.ToDisplayString() == "Bindings.IMvvmSubscriber<Bindings.DebugBindMessage>");
         Assert.Equal(expected, hasSubscriber);
     }
 

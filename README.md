@@ -190,7 +190,7 @@ namespace MyApp
         partial void OnPostBind();
     }
 
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
     public sealed partial class CounterView : global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>
     {
         void global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>.OnReceivedMessage(
@@ -343,7 +343,7 @@ Binding applies field schemas first, then method event schemas. TMP text uses `T
 
 With `requireBindImplementation: true`, implement `IView.BindAsync` on the partial View and call its generated `BindAll()` when ready. The default implementation calls `BindAll()` synchronously and returns a completed `ValueTask`.
 
-The debug subscriber is compiled under `UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT`. It applies only field bindings, followed by the same completion hooks; it does not re-register event listeners.
+`DebugBindMessage` and its subscriber are compiled under `DEBUG || UNITY_ENABLE_CHECKS`. The subscriber applies only field bindings, followed by the same completion hooks; it does not re-register event listeners.
 
 Views always receive `[Serializable]` for the Binder's `[SerializeReference]` storage; their ViewModel reference is non-serialized.
 

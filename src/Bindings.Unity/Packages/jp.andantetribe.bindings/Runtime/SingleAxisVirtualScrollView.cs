@@ -21,7 +21,7 @@ namespace Bindings
     /// </remarks>
     [Serializable]
     public sealed class SingleAxisVirtualScrollView : IView<SingleAxisVirtualScrollViewModel>, IAsyncMvvmSubscriber<SingleAxisVirtualScrollViewModel.ScrollToRatioMessage>
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
         , IMvvmSubscriber<DebugBindMessage>
 #endif
     {
@@ -119,7 +119,7 @@ namespace Bindings
             return UpdateVisibleItemsAsync(_scrollRect.normalizedPosition, cancellationToken);
         }
 
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
         void IMvvmSubscriber<DebugBindMessage>.OnReceivedMessage(DebugBindMessage message)
         {
             // Preview the position without binding items.

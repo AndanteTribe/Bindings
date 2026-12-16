@@ -906,6 +906,7 @@ namespace Bindings.Tests
             return publisher;
         }
 
+#if DEBUG || UNITY_ENABLE_CHECKS
         [Test]
         public void DebugMessageOnlyInitializesMatchingViews()
         {
@@ -915,6 +916,7 @@ namespace Bindings.Tests
             new DebugBindMessage(model).BindTo(_view);
             Assert.That(_view.Model, Is.SameAs(model));
         }
+#endif
 
         [Test]
         public void SchedulerReturnsCancelledTaskForAlreadyCancelledToken()
