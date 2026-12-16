@@ -18,9 +18,12 @@ namespace Bindings
             {
                 // ignore
             }
-            catch (Exception ex) when (Debug.isDebugBuild)
+            catch (Exception ex)
             {
-                Debug.LogException(ex);
+                if (Debug.isDebugBuild)
+                {
+                    Debug.LogException(ex);
+                }
             }
         }
 

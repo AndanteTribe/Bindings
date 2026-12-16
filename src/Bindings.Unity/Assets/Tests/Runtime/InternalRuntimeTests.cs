@@ -63,10 +63,16 @@ namespace Bindings.Tests
             new ValueTask(success, 0).GetAwaiter().CompleteSynchronously();
             Assert.That(success.ConsumptionCount, Is.EqualTo(1));
             new ValueTask(Task.FromCanceled(new CancellationToken(true))).GetAwaiter().CompleteSynchronously();
-            LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: synchronous"));
-            new ValueTask(Task.FromException(new InvalidOperationException("synchronous"))).GetAwaiter().CompleteSynchronously();
-            LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: source"));
-            new ValueTask(new ThrowingSource(), 0).GetAwaiter().CompleteSynchronously();
+
+            if (Debug.isDebugBuild)
+            {
+                LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: synchronous"));
+                LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: source"));
+            }
+
+            var failure = new ValueTask(Task.FromException(new InvalidOperationException("synchronous")));
+            Assert.DoesNotThrow(() => failure.GetAwaiter().CompleteSynchronously());
+            Assert.DoesNotThrow(() => new ValueTask(new ThrowingSource(), 0).GetAwaiter().CompleteSynchronously());
         }
 
         [Test]
