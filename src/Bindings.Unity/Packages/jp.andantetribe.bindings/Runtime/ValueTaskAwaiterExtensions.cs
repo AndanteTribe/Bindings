@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Bindings
 {
-    public static class ValueTaskAwaiterExtensions
+    public static partial class ValueTaskAwaiterExtensions
     {
         public static void CompleteSynchronously(this ValueTaskAwaiter awaiter)
         {
@@ -30,7 +30,10 @@ namespace Bindings
             awaiter.UnsafeOnCompleted(State.Create(awaiter, callback).Continuation);
         }
 
-        private sealed class State
+#if UNITY_6000_6_OR_NEWER
+        [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+        private sealed partial class State
         {
             private static State? s_head;
             private State? _next;

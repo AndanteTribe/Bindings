@@ -8,7 +8,10 @@ using System.Threading.Tasks.Sources;
 
 namespace Bindings.Internal
 {
-    internal sealed class BindingValueSource : IValueTaskSource
+#if UNITY_6000_6_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+    internal sealed partial class BindingValueSource : IValueTaskSource
     {
         private static BindingValueSource? s_head;
         private CancellationToken _cancellationToken;

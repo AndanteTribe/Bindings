@@ -605,6 +605,21 @@ namespace Bindings.Tests
         });
 
         [UnityTest]
+        public IEnumerator DestroyingBinderCancelsSharedAndSubsequentRebinds() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>();
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+
+            Object.DestroyImmediate(_binder.gameObject);
+            await ExpectCancellationAsync(first);
+            await ExpectCancellationAsync(duplicate);
+            await ExpectCancellationAsync(publisher.PublishRebindMessageAsync<TestViewModel>());
+            Assert.That(_view.BindCount, Is.EqualTo(1));
+        });
+
+        [UnityTest]
         public IEnumerator CanvasUpdateInsideDestroyCallbackSkipsTheQueuedRebind() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             await _binder.RunAsync();

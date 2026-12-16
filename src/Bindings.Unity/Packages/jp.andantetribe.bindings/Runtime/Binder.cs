@@ -34,6 +34,9 @@ namespace Bindings
 
         private (Task? Task, CancellationToken Token)[] _rebinds = Array.Empty<(Task?, CancellationToken)>();
         private CancellationTokenSource? _cancellationTokenSource;
+#if UNITY_EDITOR
+        private CancellationTokenRegistration _exitRegistration;
+#endif
 
         private async void Start()
         {
@@ -124,6 +127,20 @@ namespace Bindings
             {
                 var previous = _cancellationTokenSource;
                 _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+#if UNITY_EDITOR
+                if (previous == null)
+                {
+                    _ = lifetimeToken.UnsafeRegister(static state => ((Binder)state!)._exitRegistration.Dispose(), this);
+                }
+
+                // Never-activated objects can miss destruction cancellation when Play Mode ends.
+                _exitRegistration.Dispose();
+                if (!lifetimeToken.IsCancellationRequested)
+                {
+                    _exitRegistration = Application.exitCancellationToken.UnsafeRegister(
+                        static state => ((CancellationTokenSource)state!).Cancel(), _cancellationTokenSource);
+                }
+#endif
                 Array.Clear(_rebinds, 0, _rebinds.Length);
 
                 // A cancellation callback can queue a rebind or re-enter RunAsync.

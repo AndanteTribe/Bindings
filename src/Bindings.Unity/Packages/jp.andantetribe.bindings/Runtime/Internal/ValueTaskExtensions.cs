@@ -11,6 +11,9 @@ namespace Bindings.Internal
 {
     internal static class ValueTaskExtensions
     {
+#if UNITY_6000_6_OR_NEWER
+        [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
+#endif
         private static readonly Action<Exception> s_logException = LogException;
 
         public static ValueTask AttachExternalCancellation(this ValueTask task, CancellationToken cancellationToken)

@@ -47,9 +47,11 @@ namespace Bindings.Tests
     [Serializable]
     internal sealed class RecordingView : IView<TestViewModel>, IMvvmSubscriber<int>
     {
+        [NonSerialized]
         public TestViewModel? Model;
         public int BindCount;
         public int Message;
+        [NonSerialized]
         public CancellationToken Token;
 
         public void Initialize(TestViewModel viewModel) => Model = viewModel;

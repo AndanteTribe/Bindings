@@ -11,18 +11,26 @@ namespace Bindings.Internal
     /// Resumes queued bindings in order before the canvas renders.
     /// </summary>
     /// <remarks>Both scheduling and cancellation must run on the Unity main thread.</remarks>
-    internal static class BindingScheduler
+#if UNITY_6000_6_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+    internal static partial class BindingScheduler
     {
         private static BindingValueSource? s_head;
         private static BindingValueSource? s_tail;
         private static bool s_running;
 
+#if UNITY_6000_6_OR_NEWER
+        [OnEnteringPlayMode]
+#else
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+#endif
         private static void Initialize()
         {
             Canvas.preWillRenderCanvases -= Run;
             Canvas.preWillRenderCanvases += Run;
 #if UNITY_EDITOR
+            // The Editor can render one last canvas after ExitingPlayMode but before OnExitingPlayMode.
             UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
 
@@ -30,11 +38,16 @@ namespace Bindings.Internal
             {
                 if (state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
                 {
-                    Canvas.preWillRenderCanvases -= Run;
+                    Shutdown();
                 }
             }
 #endif
         }
+
+#if UNITY_6000_6_OR_NEWER
+        [OnExitingPlayMode]
+#endif
+        private static void Shutdown() => Canvas.preWillRenderCanvases -= Run;
 
         private static void Run()
         {
