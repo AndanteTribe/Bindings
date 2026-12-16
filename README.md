@@ -11,7 +11,7 @@ English | [日本語](README_JA.md)
 
 It provides a Roslyn Source Generator that automatically generates ViewModel and View partial classes from annotated C# code, eliminating boilerplate and keeping UI bindings in sync with your data models.
 
-Bind requests triggered by `PublishRebindMessage()` are **batched** internally and executed all at once just before the Canvas renders (`Canvas.preWillRenderCanvases`), avoiding redundant updates within a single frame.
+Rebind requests are **batched** just before the Canvas renders (`Canvas.preWillRenderCanvases`). Requests queued for the same view share one binding and its result. The first call to `publisher.PublishRebindMessageAsync<T>()` supplies the cancellation token for that binding. Later callers can cancel only their own wait.
 
 ## Requirements
 - Unity 6000.0 or later

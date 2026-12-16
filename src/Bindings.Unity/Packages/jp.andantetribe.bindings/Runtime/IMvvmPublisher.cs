@@ -14,8 +14,11 @@ namespace Bindings
         /// Requests that bindings associated with ViewModel type <typeparamref name="T"/> be refreshed.
         /// </summary>
         /// <typeparam name="T">The ViewModel type whose bindings must be refreshed.</typeparam>
-        /// <param name="cancellationToken">Cancels the scheduled refresh.</param>
-        /// <returns>Completes after binding, or immediately if no new refresh was scheduled.</returns>
+        /// <param name="cancellationToken">
+        /// The first request's token cancels the queued binding or signals it to stop once started.
+        /// Later requests for the same queued view can cancel only their own wait.
+        /// </param>
+        /// <returns>Completes with the shared binding, or immediately if the Binder has not started.</returns>
         ValueTask PublishRebindMessageAsync<T>(CancellationToken cancellationToken = default) where T : IViewModel;
 
         /// <summary>

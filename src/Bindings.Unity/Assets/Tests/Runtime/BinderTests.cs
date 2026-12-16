@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -353,35 +354,505 @@ namespace Bindings.Tests
         public IEnumerator RebindRequestsAreDeferredAndCoalesced() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             var publisher = (IMvvmPublisher)_binder;
-            publisher.PublishRebindMessage<TestViewModel>();
+            await publisher.PublishRebindMessageAsync<TestViewModel>();
             Assert.That(_view.BindCount, Is.Zero);
             await _binder.RunAsync();
-            publisher.PublishRebindMessage<TestViewModel>();
-            publisher.PublishRebindMessage<TestViewModel>();
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>();
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Assert.That(first.IsCompleted, Is.False);
+            Assert.That(duplicate.IsCompleted, Is.False);
             Assert.That(_view.BindCount, Is.EqualTo(1));
             Canvas.ForceUpdateCanvases();
-            await Awaitable.NextFrameAsync(cancellationToken);
             Assert.That(_view.BindCount, Is.EqualTo(2));
-            publisher.PublishRebindMessage<TestViewModel>();
+            await first;
+            await duplicate;
+            var next = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
             Canvas.ForceUpdateCanvases();
-            await Awaitable.NextFrameAsync(cancellationToken);
+            await next;
             Assert.That(_view.BindCount, Is.EqualTo(3));
-            _ = Assert.Throws<InvalidOperationException>(() => publisher.PublishRebindMessage<OtherViewModel>());
+            _ = Assert.Throws<InvalidOperationException>(() => publisher.PublishRebindMessageAsync<OtherViewModel>());
         });
 
         [UnityTest]
-        public IEnumerator RestartRemovesCancelledRequestsFromTheScheduler() => new ToCoroutineEnumerator(async cancellationToken =>
+        public IEnumerator RebindsSelectTheFirstMatchingViewBeforeSharing() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var fallback = new FallbackView();
+            TestObjects.SetField(_binder, "_views", new IView[] { _view, fallback });
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+
+            var other = publisher.PublishRebindMessageAsync<OtherViewModel>();
+            var specific = publisher.PublishRebindMessageAsync<TestViewModel>();
+            var duplicate = publisher.PublishRebindMessageAsync<IViewModel>(cancellationToken);
+            Canvas.ForceUpdateCanvases();
+            await other;
+            await specific;
+            await duplicate;
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+            Assert.That(fallback.BindCount, Is.EqualTo(2));
+        });
+
+        [UnityTest]
+        public IEnumerator DuplicateRequestedByAnEarlierViewCompletesInTheSameCanvasUpdate() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var publisher = (IMvvmPublisher)_binder;
+            var fallback = new FallbackView();
+            var count = 0;
+            ValueTask duplicate = default;
+            var first = new BindingView(_ =>
+            {
+                if (++count == 2)
+                {
+                    duplicate = publisher.PublishRebindMessageAsync<OtherViewModel>();
+                }
+                return default;
+            });
+            TestObjects.SetField(_binder, "_views", new IView[] { first, fallback });
+            await _binder.RunAsync();
+            var earlier = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            var later = publisher.PublishRebindMessageAsync<OtherViewModel>();
+
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(2));
+            Assert.That(later.IsCompletedSuccessfully, Is.True);
+            Assert.That(duplicate.IsCompletedSuccessfully, Is.True);
+            await earlier;
+            await later;
+            await duplicate;
+            Assert.That(fallback.BindCount, Is.EqualTo(2));
+        });
+
+        private sealed class FallbackView : IView<IViewModel>
+        {
+            public int BindCount;
+
+            public void Initialize(IViewModel viewModel) { }
+
+            public ValueTask BindAsync(CancellationToken cancellationToken)
+            {
+                BindCount++;
+                return default;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DeferredRebindFailureReachesAllAwaitingCallers() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var count = 0;
+            var view = new BindingView(token => ++count == 2 ? FailAfterFrameAsync(token) : default);
+            TestObjects.SetField(_binder, "_views", new IView[] { view });
+            await _binder.RunAsync();
+
+            var pending = RequestAsync(_binder, cancellationToken);
+            var duplicate = RequestAsync(_binder, default);
+            var cancellable = RequestAsync(_binder, cancellationToken);
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(2));
+            Assert.That(pending.IsCompleted, Is.False);
+            Assert.That(duplicate.IsCompleted, Is.False);
+            var failure = await pending;
+            Assert.That(await duplicate, Is.SameAs(failure));
+            Assert.That(await cancellable, Is.SameAs(failure));
+            StringAssert.Contains(nameof(FailAfterFrameAsync), failure.StackTrace);
+            StringAssert.Contains(nameof(RequestAsync), failure.StackTrace);
+            var next = ((IMvvmPublisher)_binder).PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            await next;
+            Assert.That(count, Is.EqualTo(3));
+
+            static async ValueTask<InvalidOperationException> RequestAsync(IMvvmPublisher publisher, CancellationToken token)
+            {
+                try
+                {
+                    await publisher.PublishRebindMessageAsync<TestViewModel>(token);
+                }
+                catch (InvalidOperationException error)
+                {
+                    return error;
+                }
+                throw new AssertionException("Expected a rebind failure.");
+            }
+
+            static async ValueTask FailAfterFrameAsync(CancellationToken token)
+            {
+                await Awaitable.NextFrameAsync(token);
+                throw new InvalidOperationException("rebind");
+            }
+        });
+
+        [UnityTest]
+        public IEnumerator SynchronousRebindFailureIsReturnedByTheFirstMatchingView() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var failure = new InvalidOperationException("rebind");
+            var count = 0;
+            var view = new BindingView(_ => ++count == 2 ? throw failure : default);
+            TestObjects.SetField(_binder, "_views", new IView[] { view, _view });
+            await _binder.RunAsync();
+
+            var publisher = (IMvvmPublisher)_binder;
+            var pending = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            Assert.That(pending.IsFaulted, Is.True);
+            Assert.That(duplicate.IsFaulted, Is.True);
+            var error = Assert.Throws<InvalidOperationException>(() => pending.GetAwaiter().GetResult());
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(Assert.Throws<InvalidOperationException>(() => duplicate.GetAwaiter().GetResult()), Is.SameAs(failure));
+            Assert.That(count, Is.EqualTo(2));
+            Assert.That(_view.BindCount, Is.EqualTo(1));
+        });
+
+        [UnityTest]
+        public IEnumerator RebindDuringBindingIsDeferredUntilTheNextCanvasUpdate() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var publisher = (IMvvmPublisher)_binder;
+            var count = 0;
+            ValueTask next = default;
+            var view = new BindingView(_ =>
+            {
+                if (++count == 2)
+                {
+                    next = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+                }
+                return default;
+            });
+            TestObjects.SetField(_binder, "_views", new IView[] { view });
+            await _binder.RunAsync();
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>();
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(2));
+            Assert.That(next.IsCompleted, Is.False);
+            await first;
+            await duplicate;
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(3));
+            await next;
+        });
+
+        [UnityTest]
+        public IEnumerator AwaitingARebindCanQueueTheNextRefresh() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             await _binder.RunAsync();
-            ((IMvvmPublisher)_binder).PublishRebindMessage<TestViewModel>();
-            await _binder.RunAsync();
+            var pending = RebindTwiceAsync(_binder, cancellationToken);
             Canvas.ForceUpdateCanvases();
-            await Awaitable.NextFrameAsync(cancellationToken);
-            Assert.That(_view.BindCount, Is.EqualTo(2));
-            ((IMvvmPublisher)_binder).PublishRebindMessage<TestViewModel>();
+            Assert.That(pending.IsCompleted, Is.False);
             Canvas.ForceUpdateCanvases();
-            await Awaitable.NextFrameAsync(cancellationToken);
+            await pending;
             Assert.That(_view.BindCount, Is.EqualTo(3));
+
+            static async ValueTask RebindTwiceAsync(IMvvmPublisher publisher, CancellationToken token)
+            {
+                await publisher.PublishRebindMessageAsync<TestViewModel>(token);
+                await publisher.PublishRebindMessageAsync<TestViewModel>(token);
+            }
+        });
+
+        [UnityTest]
+        public IEnumerator RestartCancelsQueuedRequestsImmediately() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            var previous = publisher.PublishRebindMessageAsync<TestViewModel>();
+            var fallback = new FallbackView();
+            TestObjects.SetField(_binder, "_views", new IView[] { _view, fallback });
+            await _binder.RunAsync();
+            Assert.That(previous.IsCanceled, Is.True);
+            _ = Assert.Catch<OperationCanceledException>(() => previous.GetAwaiter().GetResult());
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+            var next = publisher.PublishRebindMessageAsync<TestViewModel>();
+            var added = publisher.PublishRebindMessageAsync<OtherViewModel>(cancellationToken);
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            await next;
+            await added;
+            await duplicate;
+            Assert.That(_view.BindCount, Is.EqualTo(3));
+            Assert.That(fallback.BindCount, Is.EqualTo(2));
+        });
+
+        [UnityTest]
+        public IEnumerator RebindFromRestartCallbackBelongsToTheNewRun() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            var previous = publisher.PublishRebindMessageAsync<TestViewModel>();
+            ValueTask replacement = default;
+            using var registration = _view.Token.Register(() => replacement = publisher.PublishRebindMessageAsync<TestViewModel>());
+
+            await _binder.RunAsync(cancellationToken);
+            await ExpectCancellationAsync(previous);
+            Assert.That(replacement.IsCompleted, Is.False);
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            await replacement;
+            await duplicate;
+            Assert.That(_view.BindCount, Is.EqualTo(3));
+        });
+
+        [UnityTest]
+        public IEnumerator CanvasUpdateInsideRestartCallbackSkipsThePreviousRun() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            var previous = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            using var registration = _view.Token.Register(Canvas.ForceUpdateCanvases);
+
+            await _binder.RunAsync();
+            await ExpectCancellationAsync(previous);
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+            Assert.That(_view.Token.IsCancellationRequested, Is.False);
+        });
+
+        [UnityTest]
+        public IEnumerator CanvasUpdateInsideDestroyCallbackSkipsTheQueuedRebind() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            var pending = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            using var registration = _binder.destroyCancellationToken.Register(Canvas.ForceUpdateCanvases);
+
+            Object.DestroyImmediate(_binder.gameObject);
+            await ExpectCancellationAsync(pending);
+            Assert.That(_view.BindCount, Is.EqualTo(1));
+        });
+
+        [UnityTest]
+        public IEnumerator CancellingOneRebindAllowsAnotherInTheSameRun() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var publisher = (IMvvmPublisher)_binder;
+            await _binder.RunAsync();
+            using var cancellation = new CancellationTokenSource();
+            var pending = publisher.PublishRebindMessageAsync<TestViewModel>(cancellation.Token);
+            cancellation.Cancel();
+            Assert.That(pending.IsCanceled, Is.True);
+            await ExpectCancellationAsync(pending);
+            Assert.That(publisher.PublishRebindMessageAsync<TestViewModel>(cancellation.Token).IsCanceled, Is.True);
+            Assert.That(_view.BindCount, Is.EqualTo(1));
+            Assert.That(_view.Token.IsCancellationRequested, Is.False);
+            var next = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            await next;
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+        });
+
+        [UnityTest]
+        public IEnumerator RebindFromCancellationCallbackSurvivesThePreviousRequestCleanup() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            using var caller = new CancellationTokenSource();
+            var previous = publisher.PublishRebindMessageAsync<TestViewModel>(caller.Token);
+            ValueTask replacement = default;
+            using var registration = caller.Token.Register(() => replacement = publisher.PublishRebindMessageAsync<TestViewModel>());
+
+            caller.Cancel();
+            await ExpectCancellationAsync(previous);
+            Assert.That(replacement.IsCompleted, Is.False);
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            Canvas.ForceUpdateCanvases();
+            await replacement;
+            await duplicate;
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+        });
+
+        [UnityTest]
+        public IEnumerator CanvasUpdateInsideCancellationCallbackSkipsTheCancelledRebind() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            using var caller = new CancellationTokenSource();
+            var previous = publisher.PublishRebindMessageAsync<TestViewModel>(caller.Token);
+            ValueTask replacement = default;
+            using var registration = caller.Token.Register(() =>
+            {
+                replacement = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+                Canvas.ForceUpdateCanvases();
+            });
+
+            caller.Cancel();
+            await ExpectCancellationAsync(previous);
+            Assert.That(replacement.IsCompletedSuccessfully, Is.True);
+            await replacement;
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+        });
+
+        [UnityTest]
+        public IEnumerator CancellingADuplicateDoesNotCancelTheQueuedRebind() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var publisher = (IMvvmPublisher)_binder;
+            await _binder.RunAsync();
+            using var caller = new CancellationTokenSource();
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>(caller.Token);
+            Assert.That(duplicate.IsCompleted, Is.False);
+            caller.Cancel();
+            await ExpectCancellationAsync(duplicate);
+            Assert.That(first.IsCompleted, Is.False);
+            Canvas.ForceUpdateCanvases();
+            await first;
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+            Assert.That(_view.Token.IsCancellationRequested, Is.False);
+        });
+
+        [UnityTest]
+        public IEnumerator CancellingTheFirstQueuedRequestCancelsAllWaiters() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var publisher = (IMvvmPublisher)_binder;
+            await _binder.RunAsync();
+            using var caller = new CancellationTokenSource();
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>(caller.Token);
+            var second = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            var observer = publisher.PublishRebindMessageAsync<TestViewModel>();
+            caller.Cancel();
+            Assert.That(first.IsCanceled, Is.True);
+            Assert.That(observer.IsCanceled, Is.True);
+            await ExpectCancellationAsync(first);
+            await ExpectCancellationAsync(second);
+            await ExpectCancellationAsync(observer);
+            Canvas.ForceUpdateCanvases();
+            Assert.That(_view.BindCount, Is.EqualTo(1));
+            Assert.That(_view.Token.IsCancellationRequested, Is.False);
+        });
+
+        [UnityTest]
+        public IEnumerator FirstCallerCancellationDuringBindingIsCooperative() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            using var caller = new CancellationTokenSource();
+            var count = 0;
+            var view = new BindingView(token =>
+            {
+                if (++count == 2)
+                {
+                    caller.Cancel();
+                    Assert.That(token.IsCancellationRequested, Is.True);
+                }
+                return default;
+            });
+            TestObjects.SetField(_binder, "_views", new IView[] { view });
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>(caller.Token);
+            var second = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            Canvas.ForceUpdateCanvases();
+            await first;
+            await second;
+            Assert.That(count, Is.EqualTo(2));
+        });
+
+        [UnityTest]
+        public IEnumerator CancellingADuplicateDuringBindingPreservesTheSingleUseOperation() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var completion = BindingValueSource.Create(default, out var version);
+            var count = 0;
+            CancellationToken bindingToken = default;
+            var view = new BindingView(token =>
+            {
+                bindingToken = token;
+                return ++count == 2 ? new ValueTask(completion, version) : default;
+            });
+            TestObjects.SetField(_binder, "_views", new IView[] { view });
+            await _binder.RunAsync();
+
+            var publisher = (IMvvmPublisher)_binder;
+            using var firstCaller = new CancellationTokenSource();
+            using var secondCaller = new CancellationTokenSource();
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>(firstCaller.Token);
+            var second = publisher.PublishRebindMessageAsync<TestViewModel>(secondCaller.Token);
+            var remaining = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            var observer = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(2));
+
+            Assert.That(second.IsCompleted, Is.False);
+            secondCaller.Cancel();
+            await ExpectCancellationAsync(second);
+            Assert.That(first.IsCompleted, Is.False);
+            Assert.That(remaining.IsCompleted, Is.False);
+            Assert.That(observer.IsCompleted, Is.False);
+            Assert.That(bindingToken.IsCancellationRequested, Is.False);
+            completion.Complete();
+            await first;
+            await remaining;
+            await observer;
+            firstCaller.Cancel();
+            Assert.That(bindingToken.IsCancellationRequested, Is.False);
+            Assert.That(count, Is.EqualTo(2));
+        });
+
+        [UnityTest]
+        public IEnumerator RestartCancelsASharedBindingAndAllItsWaiters() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var count = 0;
+            var view = new BindingView(token => ++count == 2 ? new ValueTask(Task.Delay(Timeout.Infinite, token)) : default);
+            TestObjects.SetField(_binder, "_views", new IView[] { view });
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>();
+            var second = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(2));
+            await _binder.RunAsync();
+            await ExpectCancellationAsync(first);
+            await ExpectCancellationAsync(second);
+            Assert.That(count, Is.EqualTo(3));
+        });
+
+        [UnityTest]
+        public IEnumerator CancellingADetachedRebindImmediatelyAllowsAReplacement() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var other = _binder.gameObject.AddComponent<Binder>();
+            TestObjects.SetField(other, "_views", new IView[] { new RecordingView() });
+            await other.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            await _binder.RunAsync();
+            using var caller = new CancellationTokenSource();
+            var first = ((IMvvmPublisher)other).PublishRebindMessageAsync<TestViewModel>();
+            var cancelled = publisher.PublishRebindMessageAsync<TestViewModel>(caller.Token);
+            ValueTask replacement = default;
+            var replace = ReplaceAsync();
+
+            Canvas.ForceUpdateCanvases();
+            await replace;
+            await ExpectCancellationAsync(cancelled);
+            Assert.That(replacement.IsCompleted, Is.False);
+            Assert.That(_view.BindCount, Is.EqualTo(1));
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            Canvas.ForceUpdateCanvases();
+            await replacement;
+            await duplicate;
+            Assert.That(_view.BindCount, Is.EqualTo(2));
+
+            async ValueTask ReplaceAsync()
+            {
+                await first;
+                caller.Cancel();
+                Assert.That(cancelled.IsCanceled, Is.True);
+                replacement = publisher.PublishRebindMessageAsync<TestViewModel>();
+            }
+        });
+
+        [UnityTest]
+        public IEnumerator CallerAndDestructionCancelActiveRebinds() => new ToCoroutineEnumerator(async cancellationToken =>
+        {
+            var count = 0;
+            var view = new BindingView(token => ++count == 1 ? default : new ValueTask(Task.Delay(Timeout.Infinite, token)));
+            TestObjects.SetField(_binder, "_views", new IView[] { view });
+            await _binder.RunAsync();
+            var publisher = (IMvvmPublisher)_binder;
+            using var caller = new CancellationTokenSource();
+            var first = publisher.PublishRebindMessageAsync<TestViewModel>(caller.Token);
+            var duplicate = publisher.PublishRebindMessageAsync<TestViewModel>();
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(2));
+            caller.Cancel();
+            await ExpectCancellationAsync(first);
+            await ExpectCancellationAsync(duplicate);
+            var next = publisher.PublishRebindMessageAsync<TestViewModel>(cancellationToken);
+            Canvas.ForceUpdateCanvases();
+            Assert.That(count, Is.EqualTo(3));
+            Object.DestroyImmediate(_binder.gameObject);
+            await ExpectCancellationAsync(next);
         });
 
         [UnityTest]
@@ -434,9 +905,9 @@ namespace Bindings.Tests
         public void SchedulerReturnsCancelledTaskForAlreadyCancelledToken()
         {
             var token = new CancellationToken(true);
-            var pending = BindingScheduler.EnqueueAsync(token);
-            Assert.That(pending.IsCanceled, Is.True);
-            var exception = Assert.Catch<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
+            var pending = BindingScheduler.EnqueueAsync(token).GetAwaiter();
+            Assert.That(pending.IsCompleted, Is.True);
+            var exception = Assert.Catch<OperationCanceledException>(() => pending.GetResult());
             Assert.That(exception.CancellationToken, Is.EqualTo(token));
         }
 
@@ -444,21 +915,21 @@ namespace Bindings.Tests
         public IEnumerator CancellingOneQueuedBindingDoesNotCancelOtherRequests() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             using var cancellation = new CancellationTokenSource();
-            var cancelled = BindingScheduler.EnqueueAsync(cancellation.Token).AsTask();
-            var remaining = BindingScheduler.EnqueueAsync(cancellationToken).AsTask();
+            var cancelled = BindingScheduler.EnqueueAsync(cancellation.Token).GetAwaiter();
+            var remaining = BindingScheduler.EnqueueAsync(cancellationToken);
 
             cancellation.Cancel();
-            Assert.That(cancelled.IsCanceled, Is.True);
-            Assert.That(remaining.IsCompleted, Is.False);
+            Assert.That(cancelled.IsCompleted, Is.True);
+            _ = Assert.Catch<OperationCanceledException>(() => cancelled.GetResult());
+            Assert.That(remaining.GetAwaiter().IsCompleted, Is.False);
             Canvas.ForceUpdateCanvases();
             await remaining;
-            Assert.That(cancelled.IsCanceled, Is.True);
         });
 
         [TestCase(0)]
         [TestCase(1)]
         [TestCase(2)]
-        public void CancellingAQueuedBindingPreservesOrderWhenItsSourceIsReused(int cancelledIndex)
+        public void ConsumingAQueuedCancellationPreservesTheOrderOfRemainingBindings(int cancelledIndex)
         {
             using var cancellation = new CancellationTokenSource();
             var order = new List<int>();
@@ -482,7 +953,7 @@ namespace Bindings.Tests
             async ValueTask RecordAsync(int index)
             {
                 var token = index == cancelledIndex ? cancellation.Token : default;
-                await BindingScheduler.EnqueueAsync(token).ConfigureAwait(false);
+                await BindingScheduler.EnqueueAsync(token);
                 order.Add(index);
             }
         }
@@ -492,53 +963,61 @@ namespace Bindings.Tests
         {
             var cancellation = new CancellationTokenSource();
             var token = cancellation.Token;
-            var first = BindingScheduler.EnqueueAsync(default).ConfigureAwait(false).GetAwaiter();
-            var later = BindingScheduler.EnqueueAsync(token);
-            ValueTask next = default;
+            var first = BindingScheduler.EnqueueAsync(default).GetAwaiter();
+            var before = BindingScheduler.EnqueueAsync(default).GetAwaiter();
+            var later = BindingScheduler.EnqueueAsync(token).GetAwaiter();
+            var after = BindingScheduler.EnqueueAsync(default).GetAwaiter();
+            var completedInline = false;
+            ConfiguredValueTaskAwaitable.ConfiguredValueTaskAwaiter next = default;
             first.OnCompleted(() =>
             {
                 first.GetResult();
-                next = BindingScheduler.EnqueueAsync(default);
+                next = BindingScheduler.EnqueueAsync(default).GetAwaiter();
                 using (cancellation)
                 {
                     cancellation.Cancel();
+                    completedInline = later.IsCompleted && !before.IsCompleted && !after.IsCompleted;
                 }
             });
 
             Canvas.ForceUpdateCanvases();
-            Assert.That(later.IsCanceled, Is.True);
-            var error = Assert.Catch<OperationCanceledException>(() => later.GetAwaiter().GetResult());
+            Assert.That(completedInline, Is.True);
+            Assert.That(before.IsCompleted, Is.True);
+            Assert.That(after.IsCompleted, Is.True);
+            before.GetResult();
+            after.GetResult();
+            var error = Assert.Catch<OperationCanceledException>(() => later.GetResult());
             Assert.That(error.CancellationToken, Is.EqualTo(token));
             Assert.That(next.IsCompleted, Is.False);
             Canvas.ForceUpdateCanvases();
-            Assert.That(next.IsCompletedSuccessfully, Is.True);
-            next.GetAwaiter().GetResult();
+            Assert.That(next.IsCompleted, Is.True);
+            next.GetResult();
         }
 
         [Test]
         public void NestedCanvasUpdateCannotRunNewBindingsAheadOfTheCurrentBatch()
         {
-            var first = BindingScheduler.EnqueueAsync(default).ConfigureAwait(false).GetAwaiter();
-            var second = BindingScheduler.EnqueueAsync(default);
-            ValueTask next = default;
+            var first = BindingScheduler.EnqueueAsync(default).GetAwaiter();
+            var second = BindingScheduler.EnqueueAsync(default).GetAwaiter();
+            ConfiguredValueTaskAwaitable.ConfiguredValueTaskAwaiter next = default;
             var secondWasPending = false;
             first.OnCompleted(() =>
             {
                 first.GetResult();
-                next = BindingScheduler.EnqueueAsync(default);
+                next = BindingScheduler.EnqueueAsync(default).GetAwaiter();
                 Canvas.ForceUpdateCanvases();
                 secondWasPending = !second.IsCompleted;
             });
 
             Canvas.ForceUpdateCanvases();
             Assert.That(secondWasPending, Is.True);
-            Assert.That(second.IsCompletedSuccessfully, Is.True);
-            second.GetAwaiter().GetResult();
+            Assert.That(second.IsCompleted, Is.True);
+            second.GetResult();
             Assert.That(next.IsCompleted, Is.False);
 
             Canvas.ForceUpdateCanvases();
-            Assert.That(next.IsCompletedSuccessfully, Is.True);
-            next.GetAwaiter().GetResult();
+            Assert.That(next.IsCompleted, Is.True);
+            next.GetResult();
         }
     }
 }

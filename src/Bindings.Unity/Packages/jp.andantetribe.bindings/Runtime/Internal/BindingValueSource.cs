@@ -13,6 +13,7 @@ namespace Bindings.Internal
         private static BindingValueSource? s_head;
         private CancellationToken _cancellationToken;
         private CancellationTokenRegistration _registration;
+        private ValueTaskSourceState _state;
 
         private ManualResetValueTaskSourceCore<Unit> _core = new()
         {
@@ -22,55 +23,50 @@ namespace Bindings.Internal
         // A source belongs to either the scheduler queue or the pool, never both.
         public BindingValueSource? Next { get; set; }
 
-        public short Version
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => _core.Version;
-        }
-
         private BindingValueSource()
         {
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static BindingValueSource Create()
+        public static BindingValueSource Create(CancellationToken cancellationToken, out short token)
         {
-            if (s_head == null)
-            {
-                return new BindingValueSource();
-            }
-
-            var instance = s_head;
-            s_head = instance.Next;
-            instance.Next = null;
-            return instance;
-        }
-
-        public void RegisterCancellation(CancellationToken cancellationToken, Action<object?> callback)
-        {
+            var source = s_head ?? new BindingValueSource();
+            s_head = source.Next;
+            source.Next = null;
             if (cancellationToken.CanBeCanceled)
             {
                 // Unity's CancellationTokenRegistration.Token can throw after the caller disposes its source.
-                _cancellationToken = cancellationToken;
-                _registration = cancellationToken.UnsafeRegister(callback, this);
+                source._cancellationToken = cancellationToken;
+                source._registration = cancellationToken.UnsafeRegister(static state => ((BindingValueSource)state!).Cancel(), source);
             }
+            token = source._core.Version;
+            return source;
+        }
+
+        private void Cancel()
+        {
+            _state |= ValueTaskSourceState.Canceled;
+            _core.SetException(new OperationCanceledException(_cancellationToken));
         }
 
         public void Complete()
         {
-            // Unregister before resuming a continuation that may immediately reuse this source.
             _registration.Dispose();
             _registration = default;
-            var cancellationToken = _cancellationToken;
+            if (!_state.HasFlags(ValueTaskSourceState.Canceled))
+            {
+                // Another cancellation callback can trigger completion before ours runs.
+                if (_cancellationToken.IsCancellationRequested)
+                {
+                    Cancel();
+                }
+                else
+                {
+                    _core.SetResult(Unit.Default);
+                }
+            }
             _cancellationToken = default;
-            if (cancellationToken.IsCancellationRequested)
-            {
-                _core.SetException(new OperationCanceledException(cancellationToken));
-            }
-            else
-            {
-                _core.SetResult(Unit.Default);
-            }
+            Release(ValueTaskSourceState.Completed);
         }
 
         [DebuggerNonUserCode]
@@ -82,7 +78,7 @@ namespace Bindings.Internal
             }
             finally
             {
-                Reset();
+                Release(ValueTaskSourceState.Consumed);
             }
         }
 
@@ -93,11 +89,17 @@ namespace Bindings.Internal
         void IValueTaskSource.OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
             => _core.OnCompleted(continuation, state, token, flags);
 
-        private void Reset()
+        private void Release(ValueTaskSourceState flag)
         {
-            _core.Reset();
-            Next = s_head;
-            s_head = this;
+            // Cancellation can resume the caller while the queue still owns Next.
+            _state |= flag;
+            if (_state.HasFlags(ValueTaskSourceState.Released))
+            {
+                _state = ValueTaskSourceState.None;
+                _core.Reset();
+                Next = s_head;
+                s_head = this;
+            }
         }
     }
 }

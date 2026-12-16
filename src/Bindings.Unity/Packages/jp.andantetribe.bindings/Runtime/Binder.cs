@@ -32,7 +32,7 @@ namespace Bindings
         [SerializeReference]
         private IView[] _views = Array.Empty<IView>();
 
-        private readonly List<IView> _nextChangedViews = new();
+        private (Task? Task, CancellationToken Token)[] _rebinds = Array.Empty<(Task?, CancellationToken)>();
         private CancellationTokenSource? _cancellationTokenSource;
 
         private async void Start()
@@ -124,8 +124,9 @@ namespace Bindings
             {
                 var previous = _cancellationTokenSource;
                 _cancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+                Array.Clear(_rebinds, 0, _rebinds.Length);
 
-                // A cancellation callback can re-enter RunAsync and dispose this run's source.
+                // A cancellation callback can queue a rebind or re-enter RunAsync.
                 var currentToken = _cancellationTokenSource.Token;
                 using (previous)
                 {
@@ -180,29 +181,40 @@ namespace Bindings
         }
 
         /// <inheritdoc />
-        void IMvvmPublisher.PublishRebindMessage<T>()
+        ValueTask IMvvmPublisher.PublishRebindMessageAsync<T>(CancellationToken cancellationToken)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new ValueTask(Task.FromCanceled(cancellationToken));
+            }
             if (_cancellationTokenSource is null)
             {
-                return;
+                return default;
             }
 
-            foreach (var view in _nextChangedViews)
+            var views = _views;
+            for (var i = 0; i < views.Length; i++)
             {
-                if (view is IView<T>)
+                if (views[i] is not IView<T> view)
                 {
-                    return;
+                    continue;
                 }
-            }
 
-            foreach (var view in _views.AsSpan())
-            {
-                if (view is IView<T>)
+                if (i >= _rebinds.Length)
                 {
-                    _nextChangedViews.Add(view);
-                    RunAsync(view, _nextChangedViews, _cancellationTokenSource.Token).Forget();
-                    return;
+                    Array.Resize(ref _rebinds, views.Length);
                 }
+                else if (_rebinds[i] is { Task: { } pending, Token: { IsCancellationRequested: false } })
+                {
+                    return new ValueTask(pending).AttachExternalCancellation(cancellationToken);
+                }
+
+                var task = RebindAsync(view, i, cancellationToken);
+                if (!task.IsCompleted)
+                {
+                    _rebinds[i] = (task, cancellationToken);
+                }
+                return new ValueTask(task);
             }
 
             throw new InvalidOperationException("No view found for view model of type " + typeof(T).FullName + ".");
@@ -270,18 +282,35 @@ namespace Bindings
         }
 
         [System.Diagnostics.DebuggerNonUserCode]
-        private static async ValueTask RunAsync(IView view, IList<IView> nextChangedViews, CancellationToken cancellationToken)
+        private async Task RebindAsync(IView view, int index, CancellationToken cancellationToken)
         {
+            var lifetimeToken = _cancellationTokenSource!.Token;
+            using var source = cancellationToken.CanBeCanceled && cancellationToken != lifetimeToken
+                ? CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken, cancellationToken)
+                : null;
+            var bindingToken = source?.Token ?? lifetimeToken;
             try
             {
-                await BindingScheduler.EnqueueAsync(cancellationToken);
+                await BindingScheduler.EnqueueAsync(bindingToken);
+
+                // A callback can force a canvas update before cancellation reaches the linked tokens.
+                destroyCancellationToken.ThrowIfCancellationRequested();
+                if (source != null)
+                {
+                    lifetimeToken.ThrowIfCancellationRequested();
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
             }
             finally
             {
-                _ = nextChangedViews.Remove(view);
+                // A cancellation callback may already have queued a replacement for this view.
+                if (lifetimeToken == _cancellationTokenSource.Token && cancellationToken == _rebinds[index].Token)
+                {
+                    _rebinds[index] = default;
+                }
             }
 
-            await view.BindAsync(cancellationToken);
+            await view.BindAsync(bindingToken);
         }
     }
 

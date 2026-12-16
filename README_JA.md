@@ -11,7 +11,7 @@
 
 Roslyn ソースジェネレーターを利用し、アノテーションを付与した C# コードから ViewModel と View の partial クラスを自動生成することで、ボイラープレートを排除し、UI とデータモデルを常に同期させます。
 
-`PublishRebindMessage()` によって発行されたバインド要求は内部でキューに積まれ、Canvas レンダリング直前（`Canvas.preWillRenderCanvases`）に一括実行されます。これにより、1フレーム内での無駄な更新が回避されます。
+再バインド要求は Canvas レンダリング直前（`Canvas.preWillRenderCanvases`）に一括実行されます。実行待ちの要求は View ごとに1回のバインドにまとめられ、`await publisher.PublishRebindMessageAsync<T>()` で結果を共有できます。最初の要求のキャンセルトークンはバインド自体に適用され、後続の要求では自分の待機だけをキャンセルできます。
 
 ## 要件
 - Unity 6000.0 以上

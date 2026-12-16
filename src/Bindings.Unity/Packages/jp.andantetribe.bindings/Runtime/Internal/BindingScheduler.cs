@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -62,14 +63,14 @@ namespace Bindings.Internal
             }
         }
 
-        public static ValueTask EnqueueAsync(CancellationToken cancellationToken)
+        public static ConfiguredValueTaskAwaitable EnqueueAsync(CancellationToken cancellationToken)
         {
             if (cancellationToken.IsCancellationRequested)
             {
-                return new ValueTask(Task.FromCanceled(cancellationToken));
+                return new ValueTask(Task.FromCanceled(cancellationToken)).ConfigureAwait(false);
             }
 
-            var source = BindingValueSource.Create();
+            var source = BindingValueSource.Create(cancellationToken, out var token);
             if (s_tail == null)
             {
                 s_head = source;
@@ -80,39 +81,8 @@ namespace Bindings.Internal
             }
             s_tail = source;
 
-            source.RegisterCancellation(cancellationToken, static state =>
-            {
-                var source = (BindingValueSource)state!;
-                BindingValueSource? previous = null;
-                var current = s_head;
-                while (current != source)
-                {
-                    if (current == null)
-                    {
-                        // Run owns the detached batch and observes cancellation in Complete.
-                        return;
-                    }
-                    previous = current;
-                    current = current.Next;
-                }
-
-                if (previous == null)
-                {
-                    s_head = source.Next;
-                }
-                else
-                {
-                    previous.Next = source.Next;
-                }
-                if (s_tail == source)
-                {
-                    s_tail = previous;
-                }
-                source.Next = null;
-                source.Complete();
-            });
-
-            return new ValueTask(source, source.Version);
+            // Resume inside preWillRenderCanvases instead of posting to Unity's next update.
+            return new ValueTask(source, token).ConfigureAwait(false);
         }
     }
 }
