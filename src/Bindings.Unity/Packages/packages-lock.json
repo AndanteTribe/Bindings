@@ -64,7 +64,7 @@
       "url": "https://packages.unity.com"
     },
     "com.unity.pipeline": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "depth": 0,
       "source": "registry",
       "dependencies": {
@@ -78,7 +78,7 @@
       "url": "https://packages.unity.com"
     },
     "com.unity.settings-manager": {
-      "version": "2.1.1",
+      "version": "2.1.2",
       "depth": 1,
       "source": "registry",
       "dependencies": {},
@@ -134,7 +134,7 @@
       "depth": 0,
       "source": "git",
       "dependencies": {},
-      "hash": "fb24d752968c5cabe0cfb4fcf8861c74772c5b14"
+      "hash": "d5a9b2410c5ea4b5861b09348567f0cad639ce29"
     },
     "com.unity.modules.accessibility": {
       "version": "1.0.0",
