@@ -79,6 +79,7 @@ namespace Bindings
                 {
                     // reset
                     _awaiter = default;
+                    _callback = null;
                     _next = s_head;
                     s_head = this;
                 }

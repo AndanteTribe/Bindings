@@ -56,29 +56,41 @@ namespace Bindings.Tests
         }
 
         [Test]
-        public void ForgetConsumesCompletedSuccessCancellationAndFailure()
+        public void CompleteSynchronouslyConsumesTheResultAndLogsOnlyFailures()
         {
-            default(ValueTask).Forget();
-            new ValueTask(Task.FromCanceled(new CancellationToken(true))).Forget();
+            var success = new DeferredSource();
+            success.Complete();
+            new ValueTask(success, 0).GetAwaiter().CompleteSynchronously();
+            Assert.That(success.ConsumptionCount, Is.EqualTo(1));
+            new ValueTask(Task.FromCanceled(new CancellationToken(true))).GetAwaiter().CompleteSynchronously();
             LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: synchronous"));
-            new ValueTask(Task.FromException(new InvalidOperationException("synchronous"))).Forget();
+            new ValueTask(Task.FromException(new InvalidOperationException("synchronous"))).GetAwaiter().CompleteSynchronously();
             LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: source"));
-            new ValueTask(new ThrowingSource(), 0).Forget();
+            new ValueTask(new ThrowingSource(), 0).GetAwaiter().CompleteSynchronously();
         }
 
         [Test]
-        public void ForgetConsumesDeferredOperationsAndReusesContinuationState()
+        public void UnsafeOnFaultedConsumesEachResultAndReportsOnlyTheMatchingFailure()
         {
-            var success = new TaskCompletionSource<bool>();
-            new ValueTask(success.Task).Forget();
-            success.SetResult(true);
-            var cancelled = new TaskCompletionSource<bool>();
-            new ValueTask(cancelled.Task).Forget();
-            cancelled.SetCanceled();
-            var failed = new TaskCompletionSource<bool>();
-            new ValueTask(failed.Task).Forget();
-            LogAssert.Expect(LogType.Exception, new Regex("InvalidOperationException: deferred"));
-            failed.SetException(new InvalidOperationException("deferred"));
+            var unexpected = new List<Exception>();
+            var success = new DeferredSource();
+            new ValueTask(success, 0).GetAwaiter().UnsafeOnFaulted(unexpected.Add);
+            success.Complete();
+            var cancelled = new DeferredSource();
+            new ValueTask(cancelled, 0).GetAwaiter().UnsafeOnFaulted(unexpected.Add);
+            cancelled.Complete(new OperationCanceledException());
+
+            var errors = new List<Exception>();
+            var failed = new DeferredSource();
+            var failure = new InvalidOperationException("deferred");
+            new ValueTask(failed, 0).GetAwaiter().UnsafeOnFaulted(errors.Add);
+            failed.Complete(failure);
+
+            Assert.That(success.ConsumptionCount, Is.EqualTo(1));
+            Assert.That(cancelled.ConsumptionCount, Is.EqualTo(1));
+            Assert.That(failed.ConsumptionCount, Is.EqualTo(1));
+            Assert.That(unexpected, Is.Empty);
+            CollectionAssert.AreEqual(new[] { failure }, errors);
         }
 
         [Test]
