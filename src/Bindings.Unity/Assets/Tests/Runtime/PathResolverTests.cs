@@ -20,7 +20,24 @@ namespace Bindings.Tests
             typeof(TMP_ScrollbarEventHandler), typeof(TMP_SelectionCaret), typeof(TMP_SpriteAnimator)
         };
 
+        private static readonly Type[] s_additionalUiTypes =
+        {
+            typeof(Canvas), typeof(CanvasGroup), typeof(CanvasRenderer), typeof(RectTransform),
+            typeof(UnityEngine.UIElements.WorldDocumentRaycaster)
+        };
+
         private static bool IsUiType(Type type) => type.Namespace is "UnityEngine.UI" or "TMPro";
+
+        private static bool IsBindableMember(MemberInfo member, Type valueType)
+        {
+            // Canvas.worldCamera and WorldDocumentRaycaster.camera are supported component references.
+            if (s_additionalUiTypes.Contains(member.DeclaringType))
+            {
+                return !member.IsDefined(typeof(ObsoleteAttribute), false);
+            }
+
+            return IsUiType(member.DeclaringType!) && !IsComponentOrComponentArray(valueType);
+        }
 
         private static bool IsComponentOrComponentArray(Type type)
         {
@@ -36,17 +53,17 @@ namespace Bindings.Tests
             new[] { typeof(Selectable).Assembly, typeof(TMP_Text).Assembly }
                 .SelectMany(static assembly => assembly.GetExportedTypes())
                 .Where(static type => IsUiType(type) && typeof(Component).IsAssignableFrom(type) && !s_excludedTypes.Contains(type))
+                .Concat(s_additionalUiTypes)
                 .OrderBy(static type => type.FullName);
 
         private static IEnumerable<string> ExpectedMembers(Type type)
         {
             foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
-                if (IsUiType(property.DeclaringType!)
-                    && property.GetGetMethod() != null
+                if (property.GetGetMethod() != null
                     && property.GetSetMethod() != null
                     && property.GetIndexParameters().Length == 0
-                    && !IsComponentOrComponentArray(property.PropertyType))
+                    && IsBindableMember(property, property.PropertyType))
                 {
                     yield return property.Name;
                 }
@@ -54,9 +71,7 @@ namespace Bindings.Tests
 
             foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
             {
-                if (IsUiType(field.DeclaringType!)
-                    && !field.IsInitOnly
-                    && !IsComponentOrComponentArray(field.FieldType))
+                if (!field.IsInitOnly && IsBindableMember(field, field.FieldType))
                 {
                     yield return field.Name;
                 }
@@ -80,7 +95,8 @@ namespace Bindings.Tests
                 .Where(field =>
                 {
                     var path = (string)field.GetRawConstantValue()!;
-                    return path.StartsWith("UnityEngine.UI.", StringComparison.Ordinal)
+                    return path.StartsWith(componentType.FullName + ".", StringComparison.Ordinal)
+                        || path.StartsWith("UnityEngine.UI.", StringComparison.Ordinal)
                         || path.StartsWith("TMPro.", StringComparison.Ordinal);
                 }).ToArray();
 

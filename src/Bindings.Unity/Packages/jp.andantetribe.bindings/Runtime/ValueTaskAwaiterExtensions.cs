@@ -33,9 +33,7 @@ namespace Bindings
             awaiter.UnsafeOnCompleted(State.Create(awaiter, callback).Continuation);
         }
 
-#if UNITY_6000_6_OR_NEWER
         [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
-#endif
         private sealed partial class State
         {
             private static State? s_head;
