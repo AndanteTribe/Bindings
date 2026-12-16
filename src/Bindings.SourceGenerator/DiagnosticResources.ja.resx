@@ -38,12 +38,6 @@
     <data name="Bnd008Message" xml:space="preserve">
         <value>プロパティ '{0}' は public な getter を持ち、アクセサー本体を持たない public インスタンス partial プロパティ定義である必要があります。この ViewModel のソースは生成されません。</value>
     </data>
-    <data name="Bndp001Title" xml:space="preserve">
-        <value>生成された自身への再バインド用ヘルパーを使用してください</value>
-    </data>
-    <data name="Bndp001Message" xml:space="preserve">
-        <value>'{0}' の再バインドメッセージを直接発行する代わりに、PublishRebindMessage() を使用してください</value>
-    </data>
     <data name="Bndp002Title" xml:space="preserve">
         <value>View 内で ViewModel を構築しないでください</value>
     </data>

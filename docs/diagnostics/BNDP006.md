@@ -24,13 +24,13 @@ A ViewModel depends on the concrete `Bindings.Binder` component. A ViewModel can
 public partial class CounterViewModel
 {
     [Required] private readonly Binder _binder;
-    public void Refresh() => _binder.Run();
+    public System.Threading.Tasks.ValueTask RefreshAsync() => _binder.RunAsync();
 }
 ```
 
 ## Fix
 
-To refresh this ViewModel, use its generated `PublishRebindMessage()` helper. For a custom message, use the generated `_publisher.Publish(message)`. Keep `Binder.Initialize()` and `Binder.Run()` in the code that sets up the bindings.
+To refresh this ViewModel, use its generated `PublishRebindMessage()` helper. For a custom message, use the generated `Publish(message)` helper. Keep `Binder.Initialize()` and `Binder.RunAsync()` in the code that sets up the bindings.
 
 ```csharp
 [ViewModel]

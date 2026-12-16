@@ -11,7 +11,7 @@
 
 Roslyn ソースジェネレーターを利用し、アノテーションを付与した C# コードから ViewModel と View の partial クラスを自動生成することで、ボイラープレートを排除し、UI とデータモデルを常に同期させます。
 
-`PublishRebindMessage()` によって発行されたバインド要求は内部でキューに積まれ、Canvas レンダリング直前（`Canvas.preWillRenderCanvases`）に一括実行されます。これにより、1フレーム内での無駄な更新が回避されます。
+再バインド要求は Canvas レンダリング直前（`Canvas.preWillRenderCanvases`）に一括実行されます。実行待ちの要求は View ごとに1回のバインドにまとめられ、`await publisher.PublishRebindMessageAsync<T>()` で結果を共有できます。最初の要求のキャンセルトークンはバインド自体に適用され、後続の要求では自分の待機だけをキャンセルできます。
 
 ## 要件
 - Unity 6000.7 以上
@@ -109,11 +109,30 @@ namespace MyApp
 
         partial void OnPostConstruct();
 
-        [global::System.Runtime.CompilerServices.MethodImpl(
-            global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static readonly global::System.Action<global::System.Exception> s_logPublishException = LogPublishException;
+
         private void PublishRebindMessage()
         {
-            _publisher.PublishRebindMessage<CounterViewModel>();
+            var awaiter = _publisher.PublishRebindMessageAsync<global::MyApp.CounterViewModel>().GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private void Publish<T>(T message)
+        {
+            var awaiter = _publisher.PublishAsync<T>(message).GetAwaiter();
+            if (awaiter.IsCompleted)
+                global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+            else
+                global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+
+        private static void LogPublishException(global::System.Exception exception)
+        {
+            if (global::UnityEngine.Debug.isDebugBuild)
+                global::UnityEngine.Debug.LogException(exception);
         }
     }
 }
@@ -172,7 +191,7 @@ namespace MyApp
         partial void OnPostBind();
     }
 
-#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT
+#if DEBUG || UNITY_ENABLE_CHECKS
     public sealed partial class CounterView : global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>
     {
         void global::Bindings.IMvvmSubscriber<global::Bindings.DebugBindMessage>.OnReceivedMessage(
@@ -192,19 +211,20 @@ namespace MyApp
 
 1. シーン内の GameObject に `Binder` コンポーネントを追加します。
 2. Inspector で、生成された `CounterView` インスタンスを **Views** リストに割り当てます。
-3. `binder.Initialize(viewModel)` で ViewModel を関連付け、`binder.Run()` を呼び出す（または **Run On Start** を有効にする）と UI がバインドされます。
+3. `binder.Initialize(viewModel)` で ViewModel を関連付け、`await binder.RunAsync()` を実行する（または **Run On Start** を有効にする）と UI がバインドされます。引数に渡したキャンセルトークンは今回のバインドにのみ適用され、以降の再バインドには影響しません。
 
 ```csharp
 public class GameEntry : MonoBehaviour
 {
     [SerializeField] private Binder _binder;
 
-    private void Start()
+    private async void Start()
     {
         var model = new CounterModel();
         var publisher = _binder; // Binder は IMvvmPublisher を実装しています
         var viewModel = new CounterViewModel(model, publisher);
         _binder.Initialize(viewModel);
+        await _binder.RunAsync();
     }
 }
 ```
@@ -326,7 +346,7 @@ Schema 属性を複数付けても、プロパティごとに生成する partia
 
 `requireBindImplementation: true` の場合は、partial Viewに `IView.BindAsync` を実装し、準備できた時点で生成済みの `BindAll()` を呼んでください。既定の実装は `BindAll()` を同期実行し、完了済みの `ValueTask` を返します。
 
-デバッグ用サブスクライバーは `UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT` の条件でコンパイルします。プロパティのバインドだけを適用して同じ完了フックを呼び、イベントリスナーの再登録は行いません。
+`DebugBindMessage` とそのサブスクライバーは `DEBUG || UNITY_ENABLE_CHECKS` の条件でコンパイルします。サブスクライバーはプロパティのバインドだけを適用して同じ完了フックを呼び、イベントリスナーの再登録は行いません。
 
 Viewには、Binderの `[SerializeReference]` による保持のため、常に `[Serializable]` を付与します。ViewModelへの参照はシリアライズしません。
 
@@ -337,8 +357,8 @@ Viewには、Binderの `[SerializeReference]` による保持のため、常に 
 **仕組み:**
 
 1. メッセージ型を定義します（通常は `readonly struct`）。
-2. ViewModel から `_publisher.Publish(new MyMessage(...))` を呼び出します。
-3. partial View クラスに `IMvvmSubscriber<MyMessage>` を実装し、`OnReceivedMessage` でメッセージを処理します。
+2. ViewModel に自動生成される `Publish` メソッドを `Publish(message)` のように呼び出します。
+3. 受信する partial View に `IMvvmSubscriber<T>` を実装し、`OnReceivedMessage` でメッセージを処理します。
 
 ```csharp
 // 1. メッセージを定義する
@@ -355,7 +375,7 @@ public partial class MyViewModel
     [Schema(PathResolver.UnityEngine.UI.Button.onClick)]
     private void OnConfirm()
     {
-        _publisher.Publish(new ShowDialogMessage("よろしいですか？"));
+        Publish(new ShowDialogMessage("よろしいですか？"));
     }
 }
 
@@ -369,7 +389,11 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 }
 ```
 
-`Binder` は、Views リスト内で該当の `IMvvmSubscriber<T>` を実装しているすべての View にメッセージを配信します。
+`Binder` は、Views リスト内で該当の `IMvvmSubscriber<T>` または `IAsyncMvvmSubscriber<T>` を実装しているすべての View にメッセージを配信します。
+
+非同期でメッセージを処理する場合は、`IAsyncMvvmSubscriber<T>` を実装し、`OnReceivedMessageAsync` で処理します。
+
+ViewModel 側で配信完了を待つ場合は、`Publish(message)` の代わりに `await _publisher.PublishAsync(message, cancellationToken)` を使用します。
 
 ## アナライザー診断
 
@@ -392,7 +416,6 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 
 | ID | レベル | 推奨事項 |
 |----|--------|----------|
-| [`BNDP001`](docs/diagnostics/BNDP001.ja.md) | エラー | 自分自身への再バインド要求には、等価な `_publisher.PublishRebindMessage<T>()` ではなく、生成された `PublishRebindMessage()` を使用する。 |
 | [`BNDP002`](docs/diagnostics/BNDP002.ja.md) | エラー | View 内で ViewModel を直接生成せず、View の外で生成して受け渡す。 |
 | [`BNDP003`](docs/diagnostics/BNDP003.ja.md) | エラー | 子 ViewModel を保持・公開するだけで自身の処理に使わない場合、その所有を親 ViewModel の外へ移す。 |
 | [`BNDP004`](docs/diagnostics/BNDP004.ja.md) | エラー | 引数を自分自身の公開 Schema プロパティへそのまま代入するだけのメソッドを作らず、プロパティへ直接代入する。 |
@@ -401,11 +424,11 @@ public sealed partial class MyView : IMvvmSubscriber<ShowDialogMessage>
 
 ### 重大度の設定
 
-`.editorconfig`（推奨）またはコード分析ルールセットファイル（`.ruleset`）で、診断ごとに重大度を設定します。`.ruleset` はコンパイラに明示的に指定する必要があります。例えば `.editorconfig` で `BNDP001` を IDE の提案に留める場合は、次のように指定します。
+`.editorconfig`（推奨）またはコード分析ルールセットファイル（`.ruleset`）で、診断ごとに重大度を設定します。`.ruleset` はコンパイラに明示的に指定する必要があります。例えば `.editorconfig` で `BNDP002` を IDE の提案に留める場合は、次のように指定します。
 
 ```ini
 [*.cs]
-dotnet_diagnostic.BNDP001.severity = suggestion
+dotnet_diagnostic.BNDP002.severity = suggestion
 ```
 
 無効にする場合は `none` を指定します。ベストプラクティス診断をまとめて無効にするには、`dotnet_analyzer_diagnostic.category-Bindings.Practices.severity = none` を指定してください。
@@ -456,16 +479,15 @@ VContainer による登録にも対応しています。詳しくは [VContainer
 ```csharp
 // models is a CounterModel[] in display order; binder is the outer Binder.
 var publishers = new ScrollItemMvvmPublisher[models.Length];
-for (var i = 0; i < models.Length; i++)
+for (var i = 0; i < publishers.Length; i++)
 {
-    var publisher = ScrollItemMvvmPublisher.Create(out var container);
-    container.Register(new CounterViewModel(models[i], publisher));
-    publishers[i] = publisher;
+    publishers[i] = ScrollItemMvvmPublisher.Create(out var container);
+    container.Register(new CounterViewModel(models[i], publishers[i]));
 }
 
 var scrollViewModel = new SingleAxisVirtualScrollViewModel(publishers, binder);
 binder.Initialize(scrollViewModel);
-binder.Run();
+_ = binder.RunAsync();
 ```
 
 1項目に複数の ViewModel を持たせる場合は、その項目の `container` に対して `Register` を複数回呼び出します。項目 ViewModel を外側の Binder に登録する必要はありません。表示時に項目 Binder へ自動的に割り当てられます。
@@ -486,7 +508,7 @@ scrollViewModel.ScrollRatio = 0.5f; // Scroll to the middle.
 
 ## VContainerサポート（1.19.0以降）
 
-[VContainer](https://github.com/hadashiA/VContainer) を使用する場合は、`RegisterBinder` で Binder と ViewModel をまとめて登録できます。`Initialize` は自動呼び出しされますが、`Binder.Run()` は利用側で呼ぶか、**Run On Start** を有効にしてください。
+[VContainer](https://github.com/hadashiA/VContainer) を使用する場合は、`RegisterBinder` で Binder と ViewModel をまとめて登録できます。`Initialize` は自動呼び出しされるので、利用側で `await binder.RunAsync()` を実行するか、**Run On Start** を有効にしてください。
 
 `WithViewModel<T>()` は[生成コードによる最適化](#withviewmodel-の生成コードによる最適化)にも対応しています。
 

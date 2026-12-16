@@ -12,6 +12,8 @@ namespace <#= Context.Namespace #>
 <# }#>
 <#= Context.Accessibility #> partial <#= TypeKeyword #> <#= Context.ClassName #> : global::Bindings.IViewModel
 {
+    private static readonly global::System.Action<global::System.Exception> s_logPublishException = LogPublishException;
+
     private readonly global::Bindings.IMvvmPublisher _publisher;
 <# foreach (var action in Context.SchemaActions) {
     if (!ShouldCacheAction(action.IsStatic)) {#>
@@ -62,10 +64,38 @@ namespace <#= Context.Namespace #>
     partial void OnPostConstruct();
 <# }#>
 
-    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private void PublishRebindMessage()
     {
-        _publisher.PublishRebindMessage<<#= ViewModelFullName #>>();
+        var awaiter = _publisher.PublishRebindMessageAsync<<#= ViewModelFullName #>>().GetAwaiter();
+        if (awaiter.IsCompleted)
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+        }
+        else
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+    }
+
+    private void Publish<T>(T message)
+    {
+        var awaiter = _publisher.PublishAsync<T>(message).GetAwaiter();
+        if (awaiter.IsCompleted)
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+        }
+        else
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+    }
+
+    private static void LogPublishException(global::System.Exception exception)
+    {
+        if (global::UnityEngine.Debug.isDebugBuild)
+        {
+            global::UnityEngine.Debug.LogException(exception);
+        }
     }
 <#if (Context.GenerateVContainerInjector) {#>
 

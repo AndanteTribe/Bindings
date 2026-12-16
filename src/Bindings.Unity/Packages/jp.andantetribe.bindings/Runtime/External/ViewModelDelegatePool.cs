@@ -8,7 +8,10 @@ using VContainer;
 
 namespace Bindings
 {
-    internal static class ViewModelDelegatePool
+#if UNITY_6000_6_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+    internal static partial class ViewModelDelegatePool
     {
         private static readonly ConcurrentBag<Entry> s_pool = new();
 

@@ -2,6 +2,8 @@
 
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Bindings
 {
@@ -36,7 +38,6 @@ namespace Bindings
                 }
                 _binder = value;
                 _binder.Initialize(_viewModels);
-                _binder.Run();
             }
         }
 
@@ -54,11 +55,13 @@ namespace Bindings
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void IMvvmPublisher.PublishRebindMessage<T>() => ((IMvvmPublisher?)Binder)?.PublishRebindMessage<T>();
+        ValueTask IMvvmPublisher.PublishRebindMessageAsync<T>(CancellationToken cancellationToken)
+            => ((IMvvmPublisher?)Binder)?.PublishRebindMessageAsync<T>(cancellationToken) ?? default;
 
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void IMvvmPublisher.Publish<T>(T message) => ((IMvvmPublisher?)Binder)?.Publish(message);
+        ValueTask IMvvmPublisher.PublishAsync<T>(T message, CancellationToken cancellationToken)
+            => ((IMvvmPublisher?)Binder)?.PublishAsync(message, cancellationToken) ?? default;
 
         /// <summary>
         /// Registers the ViewModels assigned to a virtual scroll item's Binder when the item becomes visible.

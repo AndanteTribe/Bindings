@@ -13,7 +13,6 @@ BND003  | Bindings | Error    | ConflictingTooltipValues. [Documentation](../../
 BND004  | Bindings | Error    | UnsupportedTypeAccessibility. [Documentation](../../docs/diagnostics/BND004.md)
 BND006  | Bindings | Error    | ViewMustNotDeriveFromMonoBehaviour. [Documentation](../../docs/diagnostics/BND006.md)
 BND008  | Bindings | Error    | SchemaPropertyMustBePartialDefinition. [Documentation](../../docs/diagnostics/BND008.md)
-BNDP001 | Bindings.Practices | Error | UseGeneratedSelfRebindHelper. [Documentation](../../docs/diagnostics/BNDP001.md)
 BNDP002 | Bindings.Practices | Error | ViewMustNotConstructViewModel. [Documentation](../../docs/diagnostics/BNDP002.md)
 BNDP003 | Bindings.Practices | Error | ViewModelMustNotMerelyAggregateViewModels. [Documentation](../../docs/diagnostics/BNDP003.md)
 BNDP004 | Bindings.Practices | Error | DoNotWrapSchemaPropertyAssignments. [Documentation](../../docs/diagnostics/BNDP004.md)

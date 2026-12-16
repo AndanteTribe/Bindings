@@ -50,7 +50,7 @@ namespace Bindings.Sample
 
             var viewModel = new SingleAxisVirtualScrollViewModel(publishers, binder);
             binder.Initialize(viewModel);
-            binder.Run();
+            _ = binder.RunAsync();
             return viewModel;
         }
     }

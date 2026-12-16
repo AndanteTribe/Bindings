@@ -143,8 +143,12 @@ public class ViewModelGeneratorTests
             public class Publisher : Bindings.IMvvmPublisher
             {
                 public int Calls;
-                public void PublishRebindMessage<T>() where T : Bindings.IViewModel { Calls++; }
-                public void Publish<T>(T message) { }
+                public System.Threading.Tasks.ValueTask PublishRebindMessageAsync<T>(System.Threading.CancellationToken cancellationToken = default) where T : Bindings.IViewModel
+                {
+                    Calls++;
+                    return default;
+                }
+                public System.Threading.Tasks.ValueTask PublishAsync<T>(T message, System.Threading.CancellationToken cancellationToken = default) => default;
             }
             public static class Entry
             {
@@ -295,8 +299,14 @@ namespace Bindings
 
     public interface IMvvmPublisher
     {
-        void PublishRebindMessage<T>() where T : IViewModel;
-        void Publish<T>(T message);
+        System.Threading.Tasks.ValueTask PublishRebindMessageAsync<T>(System.Threading.CancellationToken cancellationToken = default) where T : IViewModel;
+        System.Threading.Tasks.ValueTask PublishAsync<T>(T message, System.Threading.CancellationToken cancellationToken = default);
+    }
+
+    public static class ValueTaskAwaiterExtensions
+    {
+        public static void CompleteSynchronously(ValueTaskAwaiter awaiter) { }
+        public static void UnsafeOnFaulted(ValueTaskAwaiter awaiter, Action<Exception> callback) { }
     }
 
     public interface IMvvmSubscriber<in T>
@@ -304,7 +314,9 @@ namespace Bindings
         void OnReceivedMessage(T message);
     }
 
+#if DEBUG || UNITY_ENABLE_CHECKS
     public sealed class DebugBindMessage { public void BindTo(object view) { } }
+#endif
 }
 
 namespace Bindings
@@ -321,6 +333,11 @@ namespace Bindings
     internal const string RuntimeStubs = @"
 namespace UnityEngine
 {
+    public static class Debug
+    {
+        public static bool isDebugBuild => true;
+        public static void LogException(System.Exception exception) { }
+    }
     public sealed class SerializeField : System.Attribute { }
     public sealed class SerializeReference : System.Attribute { }
     public sealed class NonSerialized : System.Attribute { }
@@ -370,18 +387,19 @@ namespace UnityEngine.Events
     private static (string? ViewModelSource, string? ViewSource) RunGenerator(
         string userCode,
         out GeneratorDriverRunResult runResult,
-        out Compilation outputCompilation)
+        out Compilation outputCompilation,
+        CSharpParseOptions? parseOptions = null)
     {
         var generator = new ViewModelGenerator();
-        var driver = CSharpGeneratorDriver.Create(generator);
+        var driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()], parseOptions: parseOptions);
 
         var compilation = CSharpCompilation.Create(
             "TestAssembly",
             new[]
             {
-                CSharpSyntaxTree.ParseText(AttributeStubs),
-                CSharpSyntaxTree.ParseText(RuntimeStubs),
-                CSharpSyntaxTree.ParseText(userCode),
+                CSharpSyntaxTree.ParseText(AttributeStubs, parseOptions),
+                CSharpSyntaxTree.ParseText(RuntimeStubs, parseOptions),
+                CSharpSyntaxTree.ParseText(userCode, parseOptions),
             },
             new[]
             {
@@ -416,6 +434,38 @@ namespace UnityEngine.Events
         Assert.Equal(Accessibility.Private, constructor.DeclaredAccessibility);
         var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         Assert.Equal("CS0122", error.Id);
+    }
+
+    [Theory]
+    [InlineData("partial class")]
+    [InlineData("partial struct")]
+    [InlineData("readonly partial struct")]
+    public void PublishHelpersConsumeEachOperationAndShareANamedFaultCallback(string declaration)
+    {
+        var (source, _) = RunGenerator($$"""
+            namespace Example
+            {
+                [Bindings.ViewModel] public {{declaration}} CounterViewModel
+                {
+                    public void Send() => Publish<object>("hello");
+                    public void Refresh() => PublishRebindMessage();
+                }
+            }
+            """, out _, out var compilation);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        Assert.Contains("s_logPublishException = LogPublishException;", source);
+        Assert.Contains("_publisher.PublishRebindMessageAsync<global::Example.CounterViewModel>().GetAwaiter()", source);
+        Assert.Contains("_publisher.PublishAsync<T>(message).GetAwaiter()", source);
+        Assert.Contains("global::UnityEngine.Debug.LogException(exception);", source);
+        var methods = CSharpSyntaxTree.ParseText(source!).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>();
+        foreach (var name in new[] { "PublishRebindMessage", "Publish" })
+        {
+            var helper = Assert.Single(methods, method => method.Identifier.ValueText == name);
+            var branch = Assert.Single(helper.DescendantNodes().OfType<IfStatementSyntax>());
+            Assert.Equal("awaiter.IsCompleted", branch.Condition.ToString());
+            Assert.Contains("global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);", branch.Statement.ToString());
+            Assert.Contains("global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);", branch.Else!.Statement.ToString());
+        }
     }
 
     private static bool IsGeneratedViewModelSource(SyntaxTree tree) =>
@@ -594,30 +644,20 @@ namespace VContainer
     }
 
     [Theory]
-    [InlineData(false, false, true)]
-    [InlineData(false, true, false)]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, true)]
-    public void DebugToolkitSubscriberFollowsEditorAndDisableSymbols(bool editor, bool disabled, bool expected)
+    [InlineData(false)]
+    [InlineData(false, "UNITY_INCLUDE_INSTRUMENTATION")]
+    [InlineData(true, "DEBUG")]
+    [InlineData(true, "UNITY_ENABLE_CHECKS")]
+    [InlineData(true, "DEBUG", "UNITY_ENABLE_CHECKS")]
+    public void DebugBindSubscriberFollowsDebugAndChecksSymbols(bool expected, params string[] symbols)
     {
-        var (_, viewSource) = RunGenerator("[Bindings.ViewModel] public partial class CounterViewModel { }");
-        Assert.NotNull(viewSource);
-        Assert.Contains("#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT", viewSource);
+        var (_, viewSource) = RunGenerator("[Bindings.ViewModel] public partial class CounterViewModel { }",
+            out _, out var compilation, new CSharpParseOptions(preprocessorSymbols: symbols));
+        Assert.Contains("#if DEBUG || UNITY_ENABLE_CHECKS", viewSource);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
-        var symbols = new List<string>();
-        if (editor)
-        {
-            symbols.Add("UNITY_EDITOR");
-        }
-        if (disabled)
-        {
-            symbols.Add("DISABLE_DEBUGTOOLKIT");
-        }
-
-        var tree = CSharpSyntaxTree.ParseText(viewSource, new CSharpParseOptions(preprocessorSymbols: symbols));
-        var hasSubscriber = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
-            .Any(static declaration => declaration.BaseList?.Types.Any(static type =>
-                type.Type.ToString().Contains("IMvvmSubscriber<global::Bindings.DebugBindMessage>")) == true);
+        var hasSubscriber = compilation.GetTypeByMetadataName("CounterView")!.Interfaces
+            .Any(static type => type.ToDisplayString() == "Bindings.IMvvmSubscriber<Bindings.DebugBindMessage>");
         Assert.Equal(expected, hasSubscriber);
     }
 

@@ -36,8 +36,9 @@ namespace Bindings.GeneratorCore {
             this.Write(this.ToStringHelper.ToStringWithCulture( TypeKeyword ));
             this.Write(" ");
             this.Write(this.ToStringHelper.ToStringWithCulture( Context.ClassName ));
-            this.Write(" : global::Bindings.IViewModel\n{\n    private readonly global::Bindings.IMvvmPubli" +
-                    "sher _publisher;\n");
+            this.Write(" : global::Bindings.IViewModel\n{\n    private static readonly global::System.Actio" +
+                    "n<global::System.Exception> s_logPublishException = LogPublishException;\n\n    pr" +
+                    "ivate readonly global::Bindings.IMvvmPublisher _publisher;\n");
  foreach (var action in Context.SchemaActions) {
     if (!ShouldCacheAction(action.IsStatic)) {
             this.Write("    internal ");
@@ -109,11 +110,41 @@ namespace Bindings.GeneratorCore {
  if (Context.Type == GenerationContext.ViewModelTypeKind.Class) {
             this.Write("\n    partial void OnPostConstruct();\n");
  }
-            this.Write("\n    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.C" +
-                    "ompilerServices.MethodImplOptions.AggressiveInlining)]\n    private void PublishR" +
-                    "ebindMessage()\n    {\n        _publisher.PublishRebindMessage<");
+            this.Write("\n    private void PublishRebindMessage()\n    {\n        var awaiter = _publisher.P" +
+                    "ublishRebindMessageAsync<");
             this.Write(this.ToStringHelper.ToStringWithCulture( ViewModelFullName ));
-            this.Write(">();\n    }\n");
+            this.Write(@">().GetAwaiter();
+        if (awaiter.IsCompleted)
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+        }
+        else
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+    }
+
+    private void Publish<T>(T message)
+    {
+        var awaiter = _publisher.PublishAsync<T>(message).GetAwaiter();
+        if (awaiter.IsCompleted)
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.CompleteSynchronously(awaiter);
+        }
+        else
+        {
+            global::Bindings.ValueTaskAwaiterExtensions.UnsafeOnFaulted(awaiter, s_logPublishException);
+        }
+    }
+
+    private static void LogPublishException(global::System.Exception exception)
+    {
+        if (global::UnityEngine.Debug.isDebugBuild)
+        {
+            global::UnityEngine.Debug.LogException(exception);
+        }
+    }
+");
 if (Context.GenerateVContainerInjector) {
             this.Write(@"
     [global::VContainer.Preserve]

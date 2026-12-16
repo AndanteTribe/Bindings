@@ -38,12 +38,6 @@
     <data name="Bnd008Message" xml:space="preserve">
         <value>Property '{0}' must be a public instance partial property definition with a public getter and no accessor bodies. No source will be generated for this ViewModel.</value>
     </data>
-    <data name="Bndp001Title" xml:space="preserve">
-        <value>Use the generated self-rebind helper</value>
-    </data>
-    <data name="Bndp001Message" xml:space="preserve">
-        <value>Use PublishRebindMessage() instead of directly publishing a rebind message for '{0}'</value>
-    </data>
     <data name="Bndp002Title" xml:space="preserve">
         <value>Views must not construct ViewModels</value>
     </data>

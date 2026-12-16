@@ -23,7 +23,7 @@ namespace Bindings.Sample
 
             var previous = Current;
             Current = current;
-            _publisher.Publish(new GaugeAnimationMessage(previous));
+            Publish(new GaugeAnimationMessage(previous));
         }
     }
 }

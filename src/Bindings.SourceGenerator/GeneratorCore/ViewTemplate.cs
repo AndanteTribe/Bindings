@@ -81,7 +81,7 @@ namespace Bindings.GeneratorCore {
  if (HasNamespace) {
             this.Write("}\n");
  }
-            this.Write("\n#if UNITY_EDITOR || !DISABLE_DEBUGTOOLKIT\n");
+            this.Write("\n#if DEBUG || UNITY_ENABLE_CHECKS\n");
  if (HasNamespace) {
             this.Write("namespace ");
             this.Write(this.ToStringHelper.ToStringWithCulture( Context.Namespace ));

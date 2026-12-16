@@ -132,19 +132,6 @@ internal static class DiagnosticDescriptors
             customTags: [Category]);
 
     /// <summary>
-    /// BNDP001: requires the generated helper for equivalent self-rebind requests by default.
-    /// </summary>
-    public static readonly DiagnosticDescriptor Bndp001 = new(
-            id: "BNDP001",
-            title: new LocalizableResourceString("Bndp001Title", DiagnosticResources.ResourceManager, typeof(DiagnosticResources)),
-            messageFormat: new LocalizableResourceString("Bndp001Message", DiagnosticResources.ResourceManager, typeof(DiagnosticResources)),
-            category: PracticesCategory,
-            defaultSeverity: DiagnosticSeverity.Error,
-            isEnabledByDefault: true,
-            helpLinkUri: Documentation.BaseUrl + "BNDP001.md",
-            customTags: [PracticesCategory]);
-
-    /// <summary>
     /// BNDP002: requires Views to receive ViewModels instead of constructing them.
     /// </summary>
     public static readonly DiagnosticDescriptor Bndp002 = new(

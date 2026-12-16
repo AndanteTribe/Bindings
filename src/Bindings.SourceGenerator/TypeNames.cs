@@ -11,6 +11,5 @@ internal static class TypeNames
     public const string InjectAttribute = "VContainer.InjectAttribute";
     public const string ViewAbstraction = "Bindings.IView";
     public const string ViewModelAbstraction = "Bindings.IViewModel";
-    public const string PublisherAbstraction = "Bindings.IMvvmPublisher";
     public const string MonoBehaviour = "UnityEngine.MonoBehaviour";
 }

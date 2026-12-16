@@ -14,8 +14,8 @@ namespace Bindings.Tests
 {
     public sealed class GeneratedBindingTests
     {
-        [Test]
-        public void StructListenerReadsValueSuppliedToView()
+        [UnityTest]
+        public IEnumerator StructListenerReadsValueSuppliedToView() => new ToCoroutineEnumerator(async cancellationToken =>
         {
             var view = (StructEventView)Activator.CreateInstance(typeof(StructEventView), nonPublic: true);
             var binder = TestObjects.CreateBinder(view);
@@ -33,7 +33,7 @@ namespace Bindings.Tests
                     Amount = 0.75f
                 };
                 binder.Initialize(model);
-                binder.Run();
+                await binder.RunAsync(cancellationToken);
                 button.onClick.Invoke();
                 Assert.That(image.fillAmount, Is.EqualTo(0.75f));
                 Assert.That(observed, Is.EqualTo(image.fillAmount));
@@ -43,7 +43,7 @@ namespace Bindings.Tests
                 Object.DestroyImmediate(binder.gameObject);
                 Object.DestroyImmediate(ui);
             }
-        }
+        });
 
         [UnityTest]
         public IEnumerator GeneratedViewConnectsRealUnityComponentsAndEvents() => new ToCoroutineEnumerator(async cancellationToken =>
@@ -61,13 +61,13 @@ namespace Bindings.Tests
                 var model = new IntegrationViewModel(binder);
                 binder.Initialize(model);
                 model.Amount = 0.25f;
-                binder.Run();
+                await binder.RunAsync(cancellationToken);
                 Assert.That(image.fillAmount, Is.EqualTo(0.25f));
                 model.Amount = 0.75f;
                 Canvas.ForceUpdateCanvases();
                 await Awaitable.NextFrameAsync(cancellationToken);
                 Assert.That(image.fillAmount, Is.EqualTo(0.75f));
-                binder.Run();
+                await binder.RunAsync(cancellationToken);
                 button.onClick.Invoke();
                 Assert.That(model.Clicks, Is.EqualTo(1), "Rebinding must not duplicate UnityEvent listeners.");
             }
